@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { FileSpreadsheet, X } from "lucide-react";
 import {
   useEffect,
@@ -10,10 +10,15 @@ import {
   type FormEvent,
   type MouseEvent,
 } from "react";
-import { crawlWebsite, crawlWebsites } from "@/lib/api";
+import {
+  crawlWebsite,
+  crawlWebsites,
+  getWebsiteGroups,
+} from "@/lib/api";
 import { useToast } from "./toast-provider";
 
 const MAX_WEBSITES_PER_BATCH = 100;
+const CREATE_GROUP_OPTION = "__create_new_group__";
 
 export function CrawlWebsiteDialog({
   onClose,
@@ -25,9 +30,17 @@ export function CrawlWebsiteDialog({
   const showToast = useToast();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [websiteUrls, setWebsiteUrls] = useState("");
+  const [groupChoice, setGroupChoice] = useState("");
+  const [newGroupName, setNewGroupName] = useState("");
   const [websiteInputError, setWebsiteInputError] = useState<string | null>(
     null,
   );
+  const websiteGroupsQuery = useQuery({
+    queryKey: ["websites", "groups"],
+    queryFn: getWebsiteGroups,
+    staleTime: 60_000,
+    retry: false,
+  });
   useEffect(() => {
     const dialog = dialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -81,10 +94,22 @@ export function CrawlWebsiteDialog({
     const parsed = parseWebsiteList(websiteUrls);
     setWebsiteInputError(parsed.error);
     if (parsed.error) return;
+    const groupAssignment =
+      groupChoice === CREATE_GROUP_OPTION
+        ? { new_group_name: newGroupName.trim() }
+        : groupChoice
+          ? { group_id: groupChoice }
+          : {};
     if (parsed.urls.length === 1) {
-      crawlMutation.mutate({ website_url: parsed.urls[0] });
+      crawlMutation.mutate({
+        website_url: parsed.urls[0],
+        ...groupAssignment,
+      });
     } else {
-      batchMutation.mutate(parsed.urls);
+      batchMutation.mutate({
+        website_urls: parsed.urls,
+        ...groupAssignment,
+      });
     }
   }
 
@@ -140,6 +165,55 @@ export function CrawlWebsiteDialog({
               One URL per line · Up to {MAX_WEBSITES_PER_BATCH} · HTTPS by
               default
             </span>
+          </div>
+          <div className="crawl-dialog-group-field">
+            <label htmlFor="website-group-choice">Group (optional)</label>
+            <select
+              disabled={isCrawlPending}
+              id="website-group-choice"
+              onChange={(event) => setGroupChoice(event.target.value)}
+              value={groupChoice}
+            >
+              <option value="">No group</option>
+              {websiteGroupsQuery.data?.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name} ({group.website_count})
+                </option>
+              ))}
+              <option value={CREATE_GROUP_OPTION}>Create a new group</option>
+            </select>
+            {groupChoice === CREATE_GROUP_OPTION && (
+              <label htmlFor="website-new-group-name">
+                New group name
+                <input
+                  autoComplete="off"
+                  disabled={isCrawlPending}
+                  id="website-new-group-name"
+                  maxLength={160}
+                  onChange={(event) => setNewGroupName(event.target.value)}
+                  placeholder="e.g. Q4 manufacturing websites"
+                  required
+                  value={newGroupName}
+                />
+              </label>
+            )}
+            {websiteGroupsQuery.isError && (
+              <p className="crawl-dialog-group-error" role="alert">
+                Could not load existing groups:{" "}
+                {websiteGroupsQuery.error.message} You can still create a new
+                group.
+              </p>
+            )}
+            {groupChoice && groupChoice !== CREATE_GROUP_OPTION && (
+              <p className="crawl-dialog-group-hint">
+                Every website added here will be assigned to this group.
+              </p>
+            )}
+            {groupChoice === CREATE_GROUP_OPTION && (
+              <p className="crawl-dialog-group-hint">
+                A group will be created and the queued websites added to it.
+              </p>
+            )}
           </div>
           <div className="crawl-dialog-actions">
             <Link

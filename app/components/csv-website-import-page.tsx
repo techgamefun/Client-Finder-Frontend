@@ -89,9 +89,9 @@ export function CsvWebsiteImportPage({
       setCsvProgressTotal(rows.length);
 
       try {
-        const result = await crawlWebsites(
-          rows.map((row) => row.websiteUrl),
-        );
+        const result = await crawlWebsites({
+          website_urls: rows.map((row) => row.websiteUrl),
+        });
         return {
           queuedUrls: result.jobs.map((job) => job.website_url),
           excluded: result.excluded.map((item) => ({

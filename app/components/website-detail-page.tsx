@@ -39,6 +39,7 @@ import type {
   WebsiteDetailResponse,
   WebsiteRecord,
   WebsiteAhrefsMetrics,
+  WebsiteServicePriceBasis,
   WebsiteStatus,
 } from "@/lib/api";
 import { formatSiteType } from "@/lib/site-type";
@@ -49,6 +50,7 @@ const uuidPattern =
 
 const WEBSITE_PROFILE_SECTIONS = [
   ["overview", "Overview"],
+  ["services", "Services"],
   ["ahrefs", "Ahrefs"],
   ["pagespeed", "PageSpeed"],
   ["content", "Content"],
@@ -408,6 +410,7 @@ function WebsiteDetails({ data }: { data: WebsiteDetailResponse }) {
 
       <div className="profile-content-layout">
         <div className="profile-main-column">
+          <ServicesSection services={website.services} />
           <PageSpeedSection
             isCrawled={isCrawled}
             scans={data.pagespeed_scans}
@@ -495,6 +498,71 @@ function WebsiteDetails({ data }: { data: WebsiteDetailResponse }) {
         />
       </div>
     </div>
+  );
+}
+
+function ServicesSection({
+  services,
+}: {
+  services: WebsiteRecord["services"];
+}) {
+  const priceBasisLabels: Record<WebsiteServicePriceBasis, string> = {
+    hourly: "per hour",
+    per_project: "per project",
+    monthly: "per month",
+    yearly: "per year",
+    per_unit: "per unit",
+    one_time: "one-time",
+  };
+
+  return (
+    <section className="profile-card" id="services">
+      <SectionHeading count={services.length} title="Services" />
+      {services.length > 0 ? (
+        <ul className="website-profile-service-list">
+          {services.map((service) => (
+            <li className="website-profile-service" key={service.id}>
+              <div className="website-profile-service-identity">
+                <h3>{service.service_type}</h3>
+                <span
+                  className={`website-profile-service-direction is-${service.direction}`}
+                >
+                  {service.direction === "offers" ? "Offers" : "Seeking"}
+                </span>
+              </div>
+              <div className="website-profile-service-price">
+                {service.amount !== null && service.currency_code ? (
+                  <>
+                    <span className="website-profile-service-price-label">
+                      {service.direction === "seeks" ? "Budget" : "Price"}
+                    </span>
+                    <strong>
+                      {service.currency_code}{" "}
+                      {Number(service.amount).toLocaleString(undefined, {
+                        maximumFractionDigits: 2,
+                      })}
+                    </strong>
+                    {service.price_basis && (
+                      <span className="website-profile-service-price-basis">
+                        {priceBasisLabels[service.price_basis]}
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  <span className="website-profile-service-unspecified">
+                    Price not specified
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="profile-empty">
+          No services have been added to this website yet.
+        </p>
+      )}
+    </section>
   );
 }
 

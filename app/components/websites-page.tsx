@@ -17,6 +17,7 @@ import {
   Check,
   ChevronDown,
   Columns3,
+  MoreVertical,
   Plus,
   RotateCcw,
   Search,
@@ -37,8 +38,11 @@ import {
   getWebsiteRegistryFacets,
   getWebsiteRegistryPage,
   getWebsiteGroups,
+  crawlWebsite,
   reclassifyWebsite,
   reclassifyUnclassifiedWebsites,
+  PENDING_CAMPAIGN_AUDIENCE_KEY,
+  replaceWebsiteServices,
   updateWebsiteGroup,
   updateWebsiteGroupMembers,
   updateWebsite,
@@ -55,11 +59,15 @@ import type {
   WebsiteRegistryPageParams,
   WebsiteRegistrySortKey,
   WebsiteRegistryColumnId,
+  WebsiteServiceDirection,
+  WebsiteServiceInput,
   WebsiteStatus,
   WebsiteUpdateInput,
 } from "@/lib/api";
 import { formatSiteType } from "@/lib/site-type";
+import { currencyOptions } from "@/lib/currencies";
 import { CrawlWebsiteDialog } from "./crawler-page";
+import { WebsiteServicesDialog } from "./website-services-dialog";
 import { useToast } from "./toast-provider";
 import { WebsiteTableLoading } from "./page-loading";
 import { useUserPreferences } from "@/lib/user-preferences";
@@ -87,9 +95,12 @@ const websiteColumnGroups: {
   {
     label: "Website details",
     columns: [
+      { id: "outreach_from", label: "Outreach from" },
       { id: "keywords", label: "Keywords" },
       { id: "website_type", label: "Website type" },
       { id: "site_topic", label: "Site topic" },
+      { id: "service", label: "Service" },
+      { id: "service_price", label: "Price" },
       { id: "language", label: "Language" },
       { id: "crawled_at", label: "Crawled at" },
     ],
@@ -129,9 +140,18 @@ const websiteColumnGroups: {
     ],
   },
 ];
-const defaultWebsiteColumns = websiteColumnGroups.flatMap((group) =>
+const allWebsiteColumns = websiteColumnGroups.flatMap((group) =>
   group.columns.map(({ id }) => id),
 );
+const defaultVisibleWebsiteColumns: WebsiteRegistryColumnId[] = [
+  "outreach_from",
+  "keywords",
+  "website_type",
+  "site_topic",
+  "service",
+  "service_price",
+  "crawled_at",
+];
 const websiteStatuses: WebsiteStatus[] = [
   "new",
   "checked",
@@ -163,6 +183,8 @@ const websiteSortOptions: { key: WebsiteRegistrySortKey; label: string }[] = [
   { key: "emails", label: "Emails" },
   { key: "website_type", label: "Website type" },
   { key: "site_topic", label: "Site topic" },
+  { key: "service", label: "Service" },
+  { key: "service_price", label: "Price" },
   { key: "ahrefs_domain_rating", label: "Domain Rating (DR)" },
   ...pageSpeedSortOptions,
   { key: "hypestat_monthly_visits", label: "Monthly visits" },
@@ -174,6 +196,74 @@ const websiteSortOptions: { key: WebsiteRegistrySortKey; label: string }[] = [
   { key: "language", label: "Language" },
   { key: "crawled_at", label: "Crawled at" },
 ];
+
+function formatRelativeCrawlTime(timestamp: number, now: number): string {
+  const differenceSeconds = (timestamp - now) / 1000;
+  const absoluteSeconds = Math.abs(differenceSeconds);
+  if (absoluteSeconds < 45) {
+    return differenceSeconds > 0 ? "In a moment" : "Just now";
+  }
+
+  const [unit, secondsPerUnit]: [
+    Intl.RelativeTimeFormatUnit,
+    number,
+  ] =
+    absoluteSeconds < 60 * 60
+      ? ["minute", 60]
+      : absoluteSeconds < 60 * 60 * 24
+        ? ["hour", 60 * 60]
+        : absoluteSeconds < 60 * 60 * 24 * 7
+          ? ["day", 60 * 60 * 24]
+          : absoluteSeconds < 60 * 60 * 24 * 30
+            ? ["week", 60 * 60 * 24 * 7]
+            : absoluteSeconds < 60 * 60 * 24 * 365
+              ? ["month", 60 * 60 * 24 * 30]
+              : ["year", 60 * 60 * 24 * 365];
+
+  return new Intl.RelativeTimeFormat(undefined, { numeric: "auto" }).format(
+    Math.round(differenceSeconds / secondsPerUnit),
+    unit,
+  );
+}
+
+function CrawledAtCell({ value }: { value: string | null }) {
+  const [now, setNow] = useState<number | null>(null);
+  const timestamp = value ? Date.parse(value) : Number.NaN;
+
+  useEffect(() => {
+    if (!Number.isFinite(timestamp)) return;
+
+    const updateNow = () => setNow(Date.now());
+    updateNow();
+    const intervalId = window.setInterval(updateNow, 60_000);
+    return () => window.clearInterval(intervalId);
+  }, [timestamp]);
+
+  if (!value) return <>—</>;
+
+  if (!Number.isFinite(timestamp)) return <time dateTime={value}>{value}</time>;
+
+  const date = new Date(timestamp);
+  const absoluteDate =
+    now === null
+      ? new Intl.DateTimeFormat("en-US", {
+          month: "short",
+          day: "numeric",
+          year: "numeric",
+          timeZone: "UTC",
+        }).format(date)
+      : new Intl.DateTimeFormat(undefined, {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }).format(date);
+
+  return (
+    <time dateTime={date.toISOString()} title={absoluteDate}>
+      {now === null ? absoluteDate : formatRelativeCrawlTime(timestamp, now)}
+    </time>
+  );
+}
+
 const pageSpeedCategories: {
   key: NonNullable<WebsiteRegistryPageParams["pagespeed_category"]>;
   label: string;
@@ -203,6 +293,11 @@ type WebsiteFilterDraft = {
   hypestatCountry: string;
   backlinkCountry: string;
   audienceCountry: string;
+  serviceType: string;
+  serviceDirection: WebsiteServiceDirection | "all";
+  serviceCurrency: string;
+  minimumServicePrice: string;
+  maximumServicePrice: string;
 };
 
 const defaultWebsiteFilterDraft: WebsiteFilterDraft = {
@@ -222,7 +317,22 @@ const defaultWebsiteFilterDraft: WebsiteFilterDraft = {
   hypestatCountry: "all",
   backlinkCountry: "all",
   audienceCountry: "all",
+  serviceType: "",
+  serviceDirection: "all",
+  serviceCurrency: "all",
+  minimumServicePrice: "",
+  maximumServicePrice: "",
 };
+
+const serviceDirectionFilterOptions = [
+  { value: "all", label: "Any direction" },
+  { value: "offers", label: "Offers" },
+  { value: "seeks", label: "Seeking" },
+];
+const serviceCurrencyFilterOptions = [
+  { value: "all", label: "Any currency" },
+  ...currencyOptions,
+];
 
 function numericFilter(value: string): number | null {
   const parsed = Number(value);
@@ -863,7 +973,8 @@ export function WebsitesPage() {
   const userPreferences = useUserPreferences(authSessionQuery.data?.user.id);
   const saveUserPreferences = userPreferences.save;
   const visibleWebsiteColumns =
-    userPreferences.data?.websites?.visible_columns ?? defaultWebsiteColumns;
+    userPreferences.data?.websites?.visible_columns ??
+    defaultVisibleWebsiteColumns;
   useEffect(() => {
     if (!userPreferences.isError) return;
     showToast({
@@ -897,6 +1008,10 @@ export function WebsitesPage() {
   const [pendingBulkAction, setPendingBulkAction] = useState<
     "status" | "exclude" | null
   >(null);
+  const [pendingSingleExclude, setPendingSingleExclude] =
+    useState<WebsiteRecord | null>(null);
+  const [serviceEditorWebsite, setServiceEditorWebsite] =
+    useState<WebsiteRecord | null>(null);
   const [selectedWebsiteRecords, setSelectedWebsiteRecords] = useState<
     Map<string, WebsiteRecord>
   >(
@@ -934,6 +1049,7 @@ export function WebsitesPage() {
   const [statusFilter, setStatusFilter] = useState<WebsiteStatus | "all">(
     "all",
   );
+  const [websiteGroupFilterId, setWebsiteGroupFilterId] = useState("");
   const [minimumMonthlyVisits, setMinimumMonthlyVisits] = useState("");
   const [minimumReferringDomains, setMinimumReferringDomains] = useState("");
   const [maximumGlobalRank, setMaximumGlobalRank] = useState("");
@@ -952,6 +1068,13 @@ export function WebsitesPage() {
   const [hypestatCountry, setHypestatCountry] = useState("all");
   const [backlinkCountry, setBacklinkCountry] = useState("all");
   const [audienceCountry, setAudienceCountry] = useState("all");
+  const [serviceTypeFilter, setServiceTypeFilter] = useState("");
+  const [serviceDirectionFilter, setServiceDirectionFilter] = useState<
+    WebsiteServiceDirection | "all"
+  >("all");
+  const [serviceCurrencyFilter, setServiceCurrencyFilter] = useState("all");
+  const [minimumServicePrice, setMinimumServicePrice] = useState("");
+  const [maximumServicePrice, setMaximumServicePrice] = useState("");
   const [draftWebsiteFilters, setDraftWebsiteFilters] =
     useState<WebsiteFilterDraft>(() => ({ ...defaultWebsiteFilterDraft }));
   const [topicDrafts, setTopicDrafts] = useState<Record<string, string>>({});
@@ -982,6 +1105,7 @@ export function WebsitesPage() {
     limit: pageSize,
     offset: (currentPage - 1) * pageSize,
     search: debouncedSearch.trim(),
+    group_id: websiteGroupFilterId || undefined,
     status: statusFilter === "all" ? undefined : statusFilter,
     page_type: pageType === "all" ? undefined : pageType,
     category: category === "all" ? undefined : category,
@@ -1011,6 +1135,13 @@ export function WebsitesPage() {
       backlinkCountry === "all" ? undefined : backlinkCountry,
     audience_country:
       audienceCountry === "all" ? undefined : audienceCountry,
+    service_type: serviceTypeFilter.trim() || undefined,
+    service_direction:
+      serviceDirectionFilter === "all" ? undefined : serviceDirectionFilter,
+    service_currency:
+      serviceCurrencyFilter === "all" ? undefined : serviceCurrencyFilter,
+    minimum_service_price: numericFilter(minimumServicePrice) ?? undefined,
+    maximum_service_price: numericFilter(maximumServicePrice) ?? undefined,
     sort_by: sort?.key,
     sort_direction: sort?.direction,
   };
@@ -1094,6 +1225,31 @@ export function WebsitesPage() {
       }
     },
   });
+  const replaceWebsiteServicesMutation = useMutation({
+    mutationFn: ({
+      websiteId,
+      services,
+    }: {
+      websiteId: string;
+      services: WebsiteServiceInput[];
+    }) => replaceWebsiteServices(websiteId, services),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["websites", "registry-page"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["websites", "service-types"],
+        }),
+      ]);
+      setServiceEditorWebsite(null);
+      showToast({
+        type: "success",
+        title: "Services updated",
+        message: "The website service details have been saved.",
+      });
+    },
+  });
   const refreshWebsiteGroups = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["websites"] }),
@@ -1147,6 +1303,10 @@ export function WebsitesPage() {
     mutationFn: deleteWebsiteGroup,
     onSuccess: async (_, groupId) => {
       if (selectedWebsiteGroupId === groupId) setSelectedWebsiteGroupId("");
+      if (websiteGroupFilterId === groupId) {
+        setWebsiteGroupFilterId("");
+        resetPage();
+      }
       setEditingWebsiteGroupName(false);
       await refreshWebsiteGroups();
     },
@@ -1178,20 +1338,39 @@ export function WebsitesPage() {
     },
   });
   const excludeSelectedWebsitesMutation = useMutation({
-    mutationFn: addExcludedDomainsInBatches,
-    onSuccess: async (result) => {
-      setSelectedWebsiteRecords(new Map());
-      setBulkStatus("");
+    mutationFn: ({
+      websites,
+    }: {
+      websites: WebsiteRecord[];
+      clearSelection: boolean;
+    }) => addExcludedDomainsInBatches(websites),
+    onSuccess: async (result, variables) => {
+      if (variables.clearSelection) {
+        setSelectedWebsiteRecords(new Map());
+        setBulkStatus("");
+      } else {
+        setSelectedWebsiteRecords((current) => {
+          const next = new Map(current);
+          for (const website of variables.websites) {
+            next.delete(website.id);
+          }
+          return next;
+        });
+      }
       showToast({
         type: "success",
-        title: "Selected domains excluded",
-        message: `Added ${result.createdCount} and updated ${result.updatedCount} exclusions (${result.totalCount} unique domains). Matching queued and failed indexing jobs were removed.`,
+        title: variables.clearSelection
+          ? "Selected domains excluded"
+          : "Website excluded",
+        message: `Added ${result.createdCount} and updated ${result.updatedCount} exclusions (${result.totalCount} unique domain${result.totalCount === 1 ? "" : "s"}). Matching queued and failed indexing jobs were removed.`,
       });
     },
-    onError: (error: Error) => {
+    onError: (error: Error, variables) => {
       showToast({
         type: "error",
-        title: "Could not exclude selected websites",
+        title: variables.clearSelection
+          ? "Could not exclude selected websites"
+          : "Could not exclude website",
         message: error.message,
       });
     },
@@ -1201,6 +1380,31 @@ export function WebsitesPage() {
         queryClient.invalidateQueries({ queryKey: ["excluded-domains"] }),
         queryClient.invalidateQueries({ queryKey: ["websites"] }),
       ]);
+    },
+  });
+  const reindexWebsiteMutation = useMutation({
+    mutationFn: (website: WebsiteRecord) =>
+      crawlWebsite({ website_url: website.website_url }),
+    onSuccess: async (_job, website) => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["websites"] }),
+        queryClient.invalidateQueries({ queryKey: ["crawler", "queue-jobs"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["crawler", "queue-summary"],
+        }),
+      ]);
+      showToast({
+        type: "success",
+        title: "Re-index queued",
+        message: `${website.domain} was added to the crawl queue.`,
+      });
+    },
+    onError: (error: Error) => {
+      showToast({
+        type: "error",
+        title: "Could not queue re-index",
+        message: error.message,
+      });
     },
   });
   const reclassifyMutation = useMutation({
@@ -1451,7 +1655,12 @@ export function WebsitesPage() {
   ].filter(Boolean).length +
     [hypestatCountry, backlinkCountry, audienceCountry].filter(
       (value) => value !== "all",
-    ).length;
+    ).length +
+    (serviceTypeFilter.trim() ? 1 : 0) +
+    [serviceDirectionFilter, serviceCurrencyFilter].filter(
+      (value) => value !== "all",
+    ).length +
+    [minimumServicePrice, maximumServicePrice].filter(Boolean).length;
   const activeFilterCount =
     activeAdvancedFilterCount +
     [pageType, statusFilter, category, discoverySource].filter(
@@ -1473,6 +1682,15 @@ export function WebsitesPage() {
       draftWebsiteFilters.backlinkCountry,
       draftWebsiteFilters.audienceCountry,
     ].filter((value) => value !== "all").length +
+    (draftWebsiteFilters.serviceType.trim() ? 1 : 0) +
+    [
+      draftWebsiteFilters.serviceDirection,
+      draftWebsiteFilters.serviceCurrency,
+    ].filter((value) => value !== "all").length +
+    [
+      draftWebsiteFilters.minimumServicePrice,
+      draftWebsiteFilters.maximumServicePrice,
+    ].filter(Boolean).length +
     [
       draftWebsiteFilters.pageType,
       draftWebsiteFilters.statusFilter,
@@ -1519,29 +1737,79 @@ export function WebsitesPage() {
 
   function openBulkActionConfirmation(action: "status" | "exclude") {
     if (selectedCount === 0 || (action === "status" && !bulkStatus)) return;
+    setPendingSingleExclude(null);
     setPendingBulkAction(action);
     const dialog = bulkActionDialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  function openSingleExcludeConfirmation(website: WebsiteRecord) {
+    setPendingSingleExclude(website);
+    setPendingBulkAction("exclude");
+    const dialog = bulkActionDialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }
+
+  function createCampaignFromSelectedWebsites() {
+    const websiteIds = Array.from(selectedWebsiteIds);
+    if (websiteIds.length === 0) return;
+    if (websiteIds.length > 5_000) {
+      showToast({
+        type: "error",
+        title: "Too many websites for one campaign",
+        message: "A campaign can target at most 5,000 websites at a time.",
+      });
+      return;
+    }
+
+    try {
+      window.sessionStorage.setItem(
+        PENDING_CAMPAIGN_AUDIENCE_KEY,
+        JSON.stringify(websiteIds),
+      );
+    } catch (error) {
+      console.error("Could not save the selected campaign audience.", error);
+      showToast({
+        type: "error",
+        title: "Could not start campaign setup",
+        message:
+          "The selected websites could not be saved in this browser. Please try again.",
+      });
+      return;
+    }
+
+    router.push("/campaigns?create=1", { scroll: false });
   }
 
   function closeBulkActionConfirmation() {
     const dialog = bulkActionDialogRef.current;
     if (dialog?.open) dialog.close();
     setPendingBulkAction(null);
+    setPendingSingleExclude(null);
   }
 
   function confirmBulkAction() {
     const websiteIds = Array.from(selectedWebsiteIds);
     const action = pendingBulkAction;
+    const singleExclude = pendingSingleExclude;
     closeBulkActionConfirmation();
+
+    if (action === "exclude") {
+      const websites = singleExclude
+        ? [singleExclude]
+        : Array.from(selectedWebsiteRecords.values());
+      if (websites.length > 0) {
+        excludeSelectedWebsitesMutation.mutate({
+          websites,
+          clearSelection: !singleExclude,
+        });
+      }
+      return;
+    }
 
     if (websiteIds.length === 0) return;
     if (action === "status" && bulkStatus) {
       batchStatusMutation.mutate({ websiteIds, status: bulkStatus });
-    } else if (action === "exclude") {
-      excludeSelectedWebsitesMutation.mutate(
-        Array.from(selectedWebsiteRecords.values()),
-      );
     }
   }
 
@@ -1641,6 +1909,11 @@ export function WebsitesPage() {
       hypestatCountry,
       backlinkCountry,
       audienceCountry,
+      serviceType: serviceTypeFilter,
+      serviceDirection: serviceDirectionFilter,
+      serviceCurrency: serviceCurrencyFilter,
+      minimumServicePrice,
+      maximumServicePrice,
     });
     const dialog = websiteFiltersDialogRef.current;
     if (dialog && !dialog.open) dialog.showModal();
@@ -1654,6 +1927,35 @@ export function WebsitesPage() {
   }
 
   function applyWebsiteFilters() {
+    const minServicePrice = numericFilter(
+      draftWebsiteFilters.minimumServicePrice,
+    );
+    const maxServicePrice = numericFilter(
+      draftWebsiteFilters.maximumServicePrice,
+    );
+    if (
+      (minServicePrice !== null || maxServicePrice !== null) &&
+      draftWebsiteFilters.serviceCurrency === "all"
+    ) {
+      showToast({
+        type: "error",
+        title: "Choose a currency",
+        message: "Select a currency to filter by a service price range.",
+      });
+      return;
+    }
+    if (
+      minServicePrice !== null &&
+      maxServicePrice !== null &&
+      minServicePrice > maxServicePrice
+    ) {
+      showToast({
+        type: "error",
+        title: "Invalid price range",
+        message: "Minimum service price cannot exceed the maximum.",
+      });
+      return;
+    }
     setPageType(draftWebsiteFilters.pageType);
     setStatusFilter(draftWebsiteFilters.statusFilter);
     setCategory(draftWebsiteFilters.category);
@@ -1670,6 +1972,11 @@ export function WebsitesPage() {
     setHypestatCountry(draftWebsiteFilters.hypestatCountry);
     setBacklinkCountry(draftWebsiteFilters.backlinkCountry);
     setAudienceCountry(draftWebsiteFilters.audienceCountry);
+    setServiceTypeFilter(draftWebsiteFilters.serviceType);
+    setServiceDirectionFilter(draftWebsiteFilters.serviceDirection);
+    setServiceCurrencyFilter(draftWebsiteFilters.serviceCurrency);
+    setMinimumServicePrice(draftWebsiteFilters.minimumServicePrice);
+    setMaximumServicePrice(draftWebsiteFilters.maximumServicePrice);
     resetPage();
     closeWebsiteFilters();
   }
@@ -1698,6 +2005,27 @@ export function WebsitesPage() {
           onWebsiteQueued={() => {
             void queryClient.invalidateQueries({ queryKey: ["websites"] });
           }}
+        />
+      )}
+      {serviceEditorWebsite && (
+        <WebsiteServicesDialog
+          error={
+            replaceWebsiteServicesMutation.error instanceof Error
+              ? replaceWebsiteServicesMutation.error.message
+              : null
+          }
+          isSaving={replaceWebsiteServicesMutation.isPending}
+          onClose={() => {
+            setServiceEditorWebsite(null);
+            replaceWebsiteServicesMutation.reset();
+          }}
+          onSave={(services) =>
+            replaceWebsiteServicesMutation.mutate({
+              websiteId: serviceEditorWebsite.id,
+              services,
+            })
+          }
+          website={serviceEditorWebsite}
         />
       )}
       <dialog
@@ -1968,7 +2296,9 @@ export function WebsitesPage() {
                 </p>
                 <h2 id="website-bulk-action-title">
                   {pendingBulkAction === "exclude"
-                    ? "Exclude selected websites?"
+                    ? pendingSingleExclude
+                      ? `Exclude ${pendingSingleExclude.domain}?`
+                      : "Exclude selected websites?"
                     : "Update website status?"}
                 </h2>
                 <p
@@ -1976,7 +2306,9 @@ export function WebsitesPage() {
                   id="website-bulk-action-description"
                 >
                   {pendingBulkAction === "exclude"
-                    ? `Add ${selectedCount} selected domain${selectedCount === 1 ? "" : "s"} to Excluded domains. Matching queued and failed indexing jobs will also be removed.`
+                    ? pendingSingleExclude
+                      ? `Add ${pendingSingleExclude.domain} to Excluded domains. Matching queued and failed indexing jobs will also be removed.`
+                      : `Add ${selectedCount} selected domain${selectedCount === 1 ? "" : "s"} to Excluded domains. Matching queued and failed indexing jobs will also be removed.`
                     : `Change the status of ${selectedCount} selected website${selectedCount === 1 ? "" : "s"} to ${bulkStatus ? formatWebsiteStatus(bulkStatus) : "the selected status"}.`}
                 </p>
               </div>
@@ -2007,7 +2339,9 @@ export function WebsitesPage() {
                 type="button"
               >
                 {pendingBulkAction === "exclude"
-                  ? "Exclude websites"
+                  ? pendingSingleExclude
+                    ? "Exclude website"
+                    : "Exclude websites"
                   : "Update status"}
               </button>
             </div>
@@ -2031,6 +2365,28 @@ export function WebsitesPage() {
               value={search}
             />
           </label>
+          {websiteGroups.length > 0 && (
+            <label
+              className={`website-group-filter${websiteGroupFilterId ? " is-active" : ""}`}
+            >
+              <span className="sr-only">Filter by website group</span>
+              <select
+                aria-label="Filter by website group"
+                onChange={(event) => {
+                  resetPage();
+                  setWebsiteGroupFilterId(event.target.value);
+                }}
+                value={websiteGroupFilterId}
+              >
+                <option value="">All websites</option>
+                {websiteGroups.map((group) => (
+                  <option key={group.id} value={group.id}>
+                    {group.name} ({group.website_count})
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <button
             aria-controls="website-filter-dialog"
             aria-expanded={filtersOpen}
@@ -2231,7 +2587,7 @@ export function WebsitesPage() {
                 >
                   <span className="website-filter-more-title">
                     <strong>More filters</strong>
-                    <span>Geography, rank and PageSpeed</span>
+                    <span>Services, geography, rank and PageSpeed</span>
                   </span>
                   <ChevronDown
                     aria-hidden="true"
@@ -2244,6 +2600,130 @@ export function WebsitesPage() {
                     className="website-filter-more-content"
                     id="website-more-filters-content"
                   >
+                    <section className="website-filter-subsection">
+                      <h3>Services and price</h3>
+                      <div className="website-filter-geography-grid">
+                        <label className="website-filter-field website-filter-help-field">
+                          <span className="website-filter-field-label">
+                            Service type
+                          </span>
+                          <input
+                            aria-label="Filter by service type"
+                            maxLength={100}
+                            onChange={(event) =>
+                              updateDraftWebsiteFilter(
+                                "serviceType",
+                                event.target.value,
+                              )
+                            }
+                            placeholder="e.g. web design"
+                            type="search"
+                            value={draftWebsiteFilters.serviceType}
+                          />
+                          <span className="website-filter-help">
+                            Matches any service listed for a website
+                          </span>
+                        </label>
+                        <label className="website-filter-field website-filter-help-field">
+                          <span className="website-filter-field-label">
+                            Direction
+                          </span>
+                          <WebsiteFilterSelect
+                            label="Service direction"
+                            onChange={(value) =>
+                              updateDraftWebsiteFilter(
+                                "serviceDirection",
+                                value === "offers" || value === "seeks"
+                                  ? value
+                                  : "all",
+                              )
+                            }
+                            options={serviceDirectionFilterOptions}
+                            value={draftWebsiteFilters.serviceDirection}
+                          />
+                          <span className="website-filter-help">
+                            Whether the business offers or seeks it
+                          </span>
+                        </label>
+                        <label className="website-filter-field website-filter-help-field">
+                          <span className="website-filter-field-label">
+                            Price currency
+                          </span>
+                          <WebsiteFilterSelect
+                            label="Service price currency"
+                            onChange={(value) =>
+                              updateDraftWebsiteFilter(
+                                "serviceCurrency",
+                                value,
+                              )
+                            }
+                            options={serviceCurrencyFilterOptions}
+                            value={draftWebsiteFilters.serviceCurrency}
+                          />
+                          <span className="website-filter-help">
+                            Limits service matches to this currency
+                          </span>
+                        </label>
+                        <div className="website-filter-field website-filter-help-field">
+                          <span className="website-filter-field-label">
+                            Price range
+                          </span>
+                          <div className="website-filter-range-values">
+                            <label>
+                              <span className="sr-only">
+                                Minimum service price
+                              </span>
+                              <input
+                                aria-label="Minimum service price"
+                                min="0"
+                                onChange={(event) =>
+                                  updateDraftWebsiteFilter(
+                                    "minimumServicePrice",
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder="Min"
+                                step="0.01"
+                                type="number"
+                                value={
+                                  draftWebsiteFilters.minimumServicePrice
+                                }
+                              />
+                            </label>
+                            <span
+                              aria-hidden="true"
+                              className="website-filter-range-to"
+                            >
+                              to
+                            </span>
+                            <label>
+                              <span className="sr-only">
+                                Maximum service price
+                              </span>
+                              <input
+                                aria-label="Maximum service price"
+                                min="0"
+                                onChange={(event) =>
+                                  updateDraftWebsiteFilter(
+                                    "maximumServicePrice",
+                                    event.target.value,
+                                  )
+                                }
+                                placeholder="Max"
+                                step="0.01"
+                                type="number"
+                                value={
+                                  draftWebsiteFilters.maximumServicePrice
+                                }
+                              />
+                            </label>
+                          </div>
+                          <span className="website-filter-help">
+                            Set a currency before filtering by price
+                          </span>
+                        </div>
+                      </div>
+                    </section>
                     <section className="website-filter-subsection">
                       <h3>Geography</h3>
                       <div className="website-filter-geography-grid">
@@ -2536,7 +3016,7 @@ export function WebsitesPage() {
                   </fieldset>
                 ))}
                 <p className="website-columns-fixed-note">
-                  Website and row actions are always shown.
+                  Website, email, phone and row actions are always shown.
                 </p>
               </div>
             </details>
@@ -2656,13 +3136,14 @@ export function WebsitesPage() {
             role="region"
           >
             <div className="website-bulk-selection-summary">
-              <div className="website-bulk-selection-count">
-                <span className="website-bulk-selection-value">
-                  {selectedCount}
-                </span>
-                <span>selected website{selectedCount === 1 ? "" : "s"}</span>
-              </div>
+              <span className="website-bulk-selection-value">
+                {selectedCount}
+              </span>
+              <span className="website-bulk-selection-label">
+                website{selectedCount === 1 ? "" : "s"} selected
+              </span>
               <button
+                aria-label="Clear selected websites"
                 className="website-clear-selection"
                 disabled={
                   batchStatusMutation.isPending ||
@@ -2676,77 +3157,106 @@ export function WebsitesPage() {
                 type="button"
               >
                 <X aria-hidden="true" size={14} />
-                Clear selection
+                <span>Clear</span>
               </button>
             </div>
-            <div className="website-bulk-status-actions">
-              <label className="website-bulk-status">
-                <span>Change status</span>
-                <select
-                  aria-label="Status to apply to selected websites"
+            <div className="website-bulk-actions">
+              <div className="website-bulk-status-actions">
+                <label className="website-bulk-status">
+                  <span>Set status</span>
+                  <select
+                    aria-label="Status to apply to selected websites"
+                    disabled={
+                      batchStatusMutation.isPending ||
+                      websiteGroupMutationPending ||
+                      excludeSelectedWebsitesMutation.isPending
+                    }
+                    onChange={(event) => {
+                      const nextStatus = websiteStatuses.find(
+                        (value) => value === event.target.value,
+                      );
+                      setBulkStatus(nextStatus ?? "");
+                    }}
+                    value={bulkStatus}
+                  >
+                    <option value="">Choose status…</option>
+                    {websiteStatuses.map((value) => (
+                      <option key={value} value={value}>
+                        {formatWebsiteStatus(value)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  className="button button-primary website-bulk-apply-button"
                   disabled={
+                    !bulkStatus ||
                     batchStatusMutation.isPending ||
                     websiteGroupMutationPending ||
                     excludeSelectedWebsitesMutation.isPending
                   }
-                  onChange={(event) => {
-                    const nextStatus = websiteStatuses.find(
-                      (value) => value === event.target.value,
-                    );
-                    setBulkStatus(nextStatus ?? "");
-                  }}
-                  value={bulkStatus}
+                  onClick={changeSelectedWebsiteStatus}
+                  type="button"
                 >
-                  <option value="">Choose status…</option>
-                  {websiteStatuses.map((value) => (
-                    <option key={value} value={value}>
-                      {formatWebsiteStatus(value)}
-                    </option>
-                  ))}
-                </select>
-              </label>
+                  {batchStatusMutation.isPending ? (
+                    "Applying…"
+                  ) : (
+                    "Apply"
+                  )}
+                </button>
+              </div>
+              <div aria-hidden="true" className="website-bulk-divider" />
               <button
-                className="button button-secondary"
+                aria-label="Manage groups for selected websites"
+                className="button button-secondary website-bulk-group-button"
                 disabled={
-                  !bulkStatus ||
                   batchStatusMutation.isPending ||
                   websiteGroupMutationPending ||
                   excludeSelectedWebsitesMutation.isPending
                 }
-                onClick={changeSelectedWebsiteStatus}
+                onClick={openWebsiteGroupDialog}
+                title="Manage groups"
                 type="button"
               >
-                {batchStatusMutation.isPending ? "Updating…" : "Apply status"}
+                <span>
+                  {websiteGroupMutationPending
+                    ? "Updating…"
+                    : "Manage groups"}
+                </span>
+              </button>
+              <button
+                aria-label={`Create an email campaign from ${selectedCount} selected website${selectedCount === 1 ? "" : "s"}`}
+                className="website-bulk-campaign-button"
+                disabled={
+                  batchStatusMutation.isPending ||
+                  websiteGroupMutationPending ||
+                  excludeSelectedWebsitesMutation.isPending
+                }
+                onClick={createCampaignFromSelectedWebsites}
+                title="Create an email campaign from the selected websites"
+                type="button"
+              >
+                Email campaign
+              </button>
+              <button
+                aria-label={`Exclude ${selectedCount} selected website${selectedCount === 1 ? "" : "s"}`}
+                className="website-bulk-exclude-button"
+                disabled={
+                  batchStatusMutation.isPending ||
+                  websiteGroupMutationPending ||
+                  excludeSelectedWebsitesMutation.isPending
+                }
+                onClick={() => openBulkActionConfirmation("exclude")}
+                title="Exclude selected websites"
+                type="button"
+              >
+                <span>
+                  {excludeSelectedWebsitesMutation.isPending
+                    ? "Excluding…"
+                    : "Exclude"}
+                </span>
               </button>
             </div>
-            <button
-              className="button button-primary"
-              disabled={
-                batchStatusMutation.isPending ||
-                websiteGroupMutationPending ||
-                excludeSelectedWebsitesMutation.isPending
-              }
-              onClick={openWebsiteGroupDialog}
-              type="button"
-            >
-              {websiteGroupMutationPending
-                ? "Updating groups…"
-                : "Manage website groups"}
-            </button>
-            <button
-              className="button button-secondary website-exclude-selected-button"
-              disabled={
-                batchStatusMutation.isPending ||
-                websiteGroupMutationPending ||
-                excludeSelectedWebsitesMutation.isPending
-              }
-              onClick={() => openBulkActionConfirmation("exclude")}
-              type="button"
-            >
-              {excludeSelectedWebsitesMutation.isPending
-                ? "Excluding..."
-                : `Exclude selected (${selectedCount})`}
-            </button>
           </div>
         )}
 
@@ -2849,7 +3359,7 @@ export function WebsitesPage() {
           </div>
         ) : websitesQuery.isLoading ? (
           <WebsiteTableLoading
-            hiddenColumns={defaultWebsiteColumns
+            hiddenColumns={allWebsiteColumns
               .filter((column) => !visibleWebsiteColumns.includes(column))
               .join(" ")}
             label="Loading websites"
@@ -2892,7 +3402,7 @@ export function WebsitesPage() {
                 }, 120);
               }}
               tabIndex={0}
-              data-hidden-columns={defaultWebsiteColumns
+              data-hidden-columns={allWebsiteColumns
                 .filter((column) => !visibleWebsiteColumns.includes(column))
                 .join(" ")}
             >
@@ -2935,6 +3445,12 @@ export function WebsitesPage() {
                       sort={sort}
                       sortKey="emails"
                     />
+                    <th data-column="phones" scope="col">
+                      Phone numbers
+                    </th>
+                    <th data-column="outreach_from" scope="col">
+                      Outreach from
+                    </th>
                     <th data-column="keywords" scope="col">Keywords</th>
                     <SortableHeader
                       column="website_type"
@@ -2949,6 +3465,20 @@ export function WebsitesPage() {
                       onSort={toggleSort}
                       sort={sort}
                       sortKey="site_topic"
+                    />
+                    <SortableHeader
+                      column="service"
+                      label="Service"
+                      onSort={toggleSort}
+                      sort={sort}
+                      sortKey="service"
+                    />
+                    <SortableHeader
+                      column="service_price"
+                      label="Price"
+                      onSort={toggleSort}
+                      sort={sort}
+                      sortKey="service_price"
                     />
                     <SortableHeader
                       column="hypestat_monthly_visits"
@@ -3053,6 +3583,19 @@ export function WebsitesPage() {
                           <span>
                             {(visiblePage - 1) * pageSize + index + 1}
                           </span>
+                          <WebsiteRowActionsMenu
+                            disabled={
+                              excludeSelectedWebsitesMutation.isPending ||
+                              reindexWebsiteMutation.isPending
+                            }
+                            onExclude={() =>
+                              openSingleExcludeConfirmation(website)
+                            }
+                            onReindex={() =>
+                              reindexWebsiteMutation.mutate(website)
+                            }
+                            website={website}
+                          />
                           <button
                             aria-expanded={expandedWebsiteIds.has(website.id)}
                             aria-label={
@@ -3154,6 +3697,46 @@ export function WebsitesPage() {
                           </div>
                         ) : (
                           "—"
+                        )}
+                      </td>
+                      <td
+                        className="website-phones-cell"
+                        data-column="phones"
+                        data-label="Phone numbers"
+                      >
+                        {website.phones.length ? (
+                          <div
+                            aria-label={`Phone numbers for ${website.domain}`}
+                            className="website-table-phones"
+                            title={website.phones.join("\n")}
+                          >
+                            {website.phones.slice(0, 2).map((phone) => (
+                              <span key={phone}>{phone}</span>
+                            ))}
+                            {website.phones.length > 2 && (
+                              <span>+{website.phones.length - 2} more</span>
+                            )}
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
+                      <td
+                        className="website-outreach-cell"
+                        data-column="outreach_from"
+                        data-label="Outreach from"
+                      >
+                        {website.outreach_from_email ? (
+                          <span
+                            className="website-outreach-email"
+                            title={website.outreach_from_email}
+                          >
+                            {website.outreach_from_email}
+                          </span>
+                        ) : (
+                          <span className="website-outreach-empty">
+                            Not contacted
+                          </span>
                         )}
                       </td>
                       <td
@@ -3294,6 +3877,82 @@ export function WebsitesPage() {
                           }
                         />
                       </td>
+                      <td data-column="service" data-label="Service">
+                        <button
+                          aria-label={`Manage services for ${website.domain}`}
+                          className="website-service-cell-button"
+                          disabled={replaceWebsiteServicesMutation.isPending}
+                          onClick={() => {
+                            replaceWebsiteServicesMutation.reset();
+                            setServiceEditorWebsite(website);
+                          }}
+                          type="button"
+                        >
+                          {website.services.length > 0 ? (
+                            <>
+                              <span className="website-service-cell-main">
+                                <span className="website-service-cell-name">
+                                  {website.services[0].service_type}
+                                </span>
+                                <span className="website-service-cell-direction">
+                                  {website.services[0].direction === "offers"
+                                    ? "Offers"
+                                    : "Seeks"}
+                                </span>
+                              </span>
+                              {website.services.length > 1 && (
+                                <span className="website-service-cell-more">
+                                  +{website.services.length - 1} more
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className="website-service-cell-empty">
+                              Add service
+                            </span>
+                          )}
+                        </button>
+                      </td>
+                      <td
+                        data-column="service_price"
+                        data-label="Price"
+                      >
+                        {website.services.length > 0 ? (
+                          <div className="website-service-price-cell">
+                            {website.services[0].amount !== null &&
+                            website.services[0].currency_code ? (
+                              <>
+                                {website.services[0].direction === "seeks" && (
+                                  <span className="website-service-price-kind">
+                                    Budget
+                                  </span>
+                                )}
+                                <span className="website-service-cell-price">
+                                  {website.services[0].currency_code}{" "}
+                                  {Number(
+                                    website.services[0].amount,
+                                  ).toLocaleString(undefined, {
+                                    maximumFractionDigits: 2,
+                                  })}
+                                  {website.services[0].price_basis &&
+                                    ` / ${website.services[0].price_basis.replace(/_/g, " ")}`}
+                                </span>
+                              </>
+                            ) : (
+                              <span className="website-service-cell-empty">
+                                Not specified
+                              </span>
+                            )}
+                            {website.services.length > 1 && (
+                              <span className="website-service-cell-more">
+                                +{website.services.length - 1} more
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          "—"
+                        )}
+                      </td>
                       <td
                         data-column="hypestat_monthly_visits"
                         data-label="Monthly visits"
@@ -3379,9 +4038,7 @@ export function WebsitesPage() {
                         />
                       </td>
                       <td data-column="crawled_at" data-label="Crawled at">
-                        {website.crawled_at
-                          ? new Date(website.crawled_at).toLocaleString()
-                          : "—"}
+                        <CrawledAtCell value={website.crawled_at} />
                       </td>
                       <td
                         className="website-ahrefs-dr-cell"
@@ -3610,6 +4267,99 @@ function WebsiteStatusMenu({
             </button>
           );
         })}
+      </div>
+    </div>
+  );
+}
+
+function WebsiteRowActionsMenu({
+  website,
+  disabled,
+  onExclude,
+  onReindex,
+}: {
+  website: WebsiteRecord;
+  disabled: boolean;
+  onExclude: () => void;
+  onReindex: () => void;
+}) {
+  const [isOpen, setIsOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuId = `website-row-actions-${website.id}`;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    function handlePointerDown(event: PointerEvent) {
+      if (
+        event.target instanceof Node &&
+        !containerRef.current?.contains(event.target)
+      ) {
+        setIsOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setIsOpen(false);
+      triggerRef.current?.focus();
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [isOpen]);
+
+  function runAction(action: () => void) {
+    setIsOpen(false);
+    triggerRef.current?.focus();
+    action();
+  }
+
+  return (
+    <div
+      className={`website-row-actions-menu${isOpen ? " is-open" : ""}`}
+      ref={containerRef}
+    >
+      <button
+        aria-controls={menuId}
+        aria-expanded={isOpen}
+        aria-label={`Actions for ${website.domain}`}
+        className="website-row-actions-trigger"
+        disabled={disabled}
+        onClick={() => setIsOpen((open) => !open)}
+        ref={triggerRef}
+        title={`Actions for ${website.domain}`}
+        type="button"
+      >
+        <MoreVertical aria-hidden="true" size={16} />
+      </button>
+      <div
+        aria-label={`Actions for ${website.domain}`}
+        className="website-row-actions-options"
+        hidden={!isOpen}
+        id={menuId}
+        role="group"
+      >
+        <button
+          className="website-row-action is-danger"
+          disabled={disabled}
+          onClick={() => runAction(onExclude)}
+          type="button"
+        >
+          Exclude
+        </button>
+        <button
+          className="website-row-action"
+          disabled={disabled}
+          onClick={() => runAction(onReindex)}
+          type="button"
+        >
+          Re-index
+        </button>
       </div>
     </div>
   );

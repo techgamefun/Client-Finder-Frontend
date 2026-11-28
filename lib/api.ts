@@ -404,8 +404,18 @@ export interface DiscoveryWebsiteSaveResponse {
   hypestat_profiles_failed: number;
 }
 
-export interface WebsiteCrawlInput {
+export interface WebsiteCrawlGroupAssignmentInput {
+  group_id?: string;
+  new_group_name?: string;
+}
+
+export interface WebsiteCrawlInput extends WebsiteCrawlGroupAssignmentInput {
   website_url: string;
+}
+
+export interface WebsiteCrawlBatchInput
+  extends WebsiteCrawlGroupAssignmentInput {
+  website_urls: string[];
 }
 
 export interface WebsiteCrawlResponse {
@@ -585,6 +595,9 @@ export interface WebsiteRecord {
   website_url: string;
   domain: string;
   emails: string[];
+  phones: string[];
+  services: WebsiteService[];
+  outreach_from_email: string | null;
   business_name: string | null;
   industry: string | null;
   city: string | null;
@@ -628,6 +641,34 @@ export interface WebsiteRecord {
     domains: number;
   }[];
   hypestat_audience_countries: string[];
+}
+
+export type WebsiteServiceDirection = "offers" | "seeks";
+
+export type WebsiteServicePriceBasis =
+  | "hourly"
+  | "per_project"
+  | "monthly"
+  | "yearly"
+  | "per_unit"
+  | "one_time";
+
+export interface WebsiteService {
+  id: string;
+  service_type_id: string;
+  service_type: string;
+  direction: WebsiteServiceDirection;
+  amount: string | null;
+  currency_code: string | null;
+  price_basis: WebsiteServicePriceBasis | null;
+}
+
+export interface WebsiteServiceInput {
+  service_type: string;
+  direction: WebsiteServiceDirection;
+  amount: string | null;
+  currency_code: string | null;
+  price_basis: WebsiteServicePriceBasis | null;
 }
 
 export interface WebsiteAnalyticsBreakdown {
@@ -707,6 +748,8 @@ export type WebsiteRegistrySortKey =
   | "emails"
   | "website_type"
   | "site_topic"
+  | "service"
+  | "service_price"
   | "language"
   | "crawled_at"
   | "hypestat_monthly_visits"
@@ -730,6 +773,7 @@ export interface WebsiteRegistryPageParams {
   offset: number;
   search: string;
   status?: WebsiteStatus;
+  group_id?: string;
   page_type?: string;
   category?: string;
   discovery_source?: string;
@@ -738,6 +782,11 @@ export interface WebsiteRegistryPageParams {
   maximum_global_rank?: number;
   minimum_ahrefs_domain_rating?: number;
   maximum_ahrefs_domain_rating?: number;
+  service_type?: string;
+  service_direction?: WebsiteServiceDirection;
+  service_currency?: string;
+  minimum_service_price?: number;
+  maximum_service_price?: number;
   pagespeed_strategy?: "desktop" | "mobile";
   pagespeed_category?: "performance" | "accessibility" | "best-practices" | "seo";
   minimum_pagespeed_score?: number;
@@ -1209,6 +1258,9 @@ export interface UserTavilySearchPreferences {
 
 export type WebsiteRegistryColumnId =
   | "emails"
+  | "outreach_from"
+  | "service"
+  | "service_price"
   | "keywords"
   | "website_type"
   | "site_topic"
@@ -2210,6 +2262,20 @@ export function updateWebsite(
   });
 }
 
+export function replaceWebsiteServices(
+  websiteId: string,
+  services: WebsiteServiceInput[],
+): Promise<WebsiteService[]> {
+  return request<WebsiteService[]>(`/websites/${websiteId}/services`, {
+    method: "PUT",
+    body: JSON.stringify({ services }),
+  });
+}
+
+export function getWebsiteServiceTypes(): Promise<string[]> {
+  return request<string[]>("/websites/service-types");
+}
+
 export function getWebsiteGroups(): Promise<WebsiteGroup[]> {
   return request<WebsiteGroup[]>("/websites/groups");
 }
@@ -2483,11 +2549,11 @@ export function crawlWebsite(
 }
 
 export function crawlWebsites(
-  website_urls: string[],
+  input: WebsiteCrawlBatchInput,
 ): Promise<WebsiteCrawlBatchResponse> {
   return request<WebsiteCrawlBatchResponse>("/crawler/crawl/batch", {
     method: "POST",
-    body: JSON.stringify({ website_urls }),
+    body: JSON.stringify(input),
   });
 }
 

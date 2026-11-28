@@ -578,10 +578,14 @@ export function EmailCampaignsPage() {
       <header className="campaigns-heading">
         <div>
           <p className="eyebrow">YOUR WORKSPACE / OUTREACH</p>
-          <h1>{createOpen && isAdmin ? "Create campaign" : "Drip campaigns"}</h1>
+          <h1 id={createOpen && isAdmin ? "campaign-create-title" : undefined}>
+            {createOpen && isAdmin ? "Create campaign" : "Drip campaigns"}
+          </h1>
           <p className="heading-copy">
             {createOpen && isAdmin
-              ? "Build a reusable sending plan. Choose the audience and review the schedule after saving."
+              ? shouldCreateFromQuery
+                ? "Your selected websites will be ready to review after saving."
+                : "Save a draft, choose websites, and review the send before launch."
               : "Manage your email sequences, delivery progress, and sender health in one place."}
           </p>
         </div>
@@ -613,18 +617,7 @@ export function EmailCampaignsPage() {
           aria-labelledby="campaign-create-title"
           className="panel campaign-create-panel"
         >
-          <div className="campaign-section-heading">
-            <div>
-              <p className="eyebrow">NEW CAMPAIGN</p>
-              <h2 id="campaign-create-title">Campaign setup</h2>
-              <p className="panel-subtitle">
-                Choose an existing template and the Gmail accounts assigned to
-                you.{" "}
-                {shouldCreateFromQuery
-                  ? "Websites selected from the registry will be preselected after saving."
-                  : "You can pick websites and preview delivery after saving."}
-              </p>
-            </div>
+          <div className="campaign-create-toolbar">
             <button
               aria-label="Close campaign setup"
               className="campaign-close-button"
@@ -643,8 +636,7 @@ export function EmailCampaignsPage() {
 
           <form className="campaign-form" onSubmit={submitCampaign}>
             <div className="campaign-form-section-title campaign-field-wide">
-              <h3>Campaign details</h3>
-              <p>Choose a name and the email template for the first message.</p>
+              <h2>Campaign details</h2>
             </div>
             <label className="campaign-field campaign-field-wide">
               Campaign name
@@ -654,14 +646,13 @@ export function EmailCampaignsPage() {
                 onChange={(event) =>
                   updateCampaignInput("name", event.target.value)
                 }
-                placeholder="e.g. Q4 manufacturing outreach"
                 required
                 value={campaignInput.name}
               />
             </label>
 
             <label className="campaign-field campaign-field-wide">
-              Email template
+              First email template
               <select
                 onChange={(event) =>
                   updateCampaignInput("template_id", event.target.value)
@@ -677,7 +668,9 @@ export function EmailCampaignsPage() {
                 ))}
               </select>
               {templatesQuery.isPending && (
-                <span className="campaign-field-hint">Loading templates…</span>
+                <span className="campaign-field-hint">
+                  Loading templates…
+                </span>
               )}
               {templatesQuery.isError && (
                 <span className="campaign-field-error" role="alert">
@@ -687,86 +680,87 @@ export function EmailCampaignsPage() {
               )}
               {templates.length === 0 && templatesQuery.isSuccess && (
                 <span className="campaign-field-hint">
-                  <Link href="/templates">Create an email template</Link> before
-                  setting up a campaign.
+                  <Link href="/templates">Create an email template</Link>{" "}
+                  before setting up a campaign.
                 </span>
               )}
             </label>
 
-            <fieldset className="campaign-sequence-field campaign-field-wide">
-              <legend>Follow-up sequence</legend>
-              <p className="campaign-field-hint">
-                Each step uses its selected template after the configured wait.
-                Replies and hard bounces stop the remaining steps.
-              </p>
-              {campaignInput.follow_up_steps.length === 0 && (
-                <div className="campaign-follow-up-empty">
-                  <strong>No follow-ups added</strong>
-                  <span>
-                    This campaign will send one email. Add a step to schedule
-                    another message if there is no reply.
-                  </span>
-                </div>
-              )}
-              {campaignInput.follow_up_steps.map((step, index) => (
-                <div className="campaign-follow-up-row" key={index}>
-                  <label className="campaign-field">
-                    Step {index + 2} template
-                    <select
-                      onChange={(event) =>
-                        updateFollowUpStep(index, {
-                          template_id: event.target.value,
-                        })
-                      }
-                      required
-                      value={step.template_id}
-                    >
-                      <option value="">Choose a template</option>
-                      {templates.map((template) => (
-                        <option key={template.id} value={template.id}>
-                          {template.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="campaign-field">
-                    Wait after previous step (days)
-                    <input
-                      max={365}
-                      min={1}
-                      onChange={(event) =>
-                        updateFollowUpStep(index, {
-                          delay_days: Number(event.target.value),
-                        })
-                      }
-                      required
-                      type="number"
-                      value={step.delay_days}
-                    />
-                  </label>
-                  <button
-                    aria-label={`Remove follow-up step ${index + 2}`}
-                    className="button button-secondary campaign-remove-step"
-                    onClick={() => removeFollowUpStep(index)}
-                    type="button"
-                  >
-                    Remove
-                  </button>
-                </div>
-              ))}
+            <div className="campaign-form-section-title campaign-field-wide">
+              <h2>
+                Follow-up sequence <span>Optional</span>
+              </h2>
+            </div>
+            {campaignInput.follow_up_steps.length === 0 ? (
               <button
-                className="text-button campaign-add-step"
-                disabled={campaignInput.follow_up_steps.length >= 10}
+                className="text-button campaign-add-step campaign-field-wide"
                 onClick={addFollowUpStep}
                 type="button"
               >
-                Add follow-up step
+                Add a follow-up
               </button>
-            </fieldset>
+            ) : (
+              <fieldset className="campaign-sequence-field campaign-field-wide">
+                <legend className="sr-only">Follow-up sequence</legend>
+                {campaignInput.follow_up_steps.map((step, index) => (
+                  <div className="campaign-follow-up-row" key={index}>
+                    <label className="campaign-field">
+                      Step {index + 2} template
+                      <select
+                        onChange={(event) =>
+                          updateFollowUpStep(index, {
+                            template_id: event.target.value,
+                          })
+                        }
+                        required
+                        value={step.template_id}
+                      >
+                        <option value="">Choose a template</option>
+                        {templates.map((template) => (
+                          <option key={template.id} value={template.id}>
+                            {template.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="campaign-field">
+                      Wait after previous step (days)
+                      <input
+                        max={365}
+                        min={1}
+                        onChange={(event) =>
+                          updateFollowUpStep(index, {
+                            delay_days: Number(event.target.value),
+                          })
+                        }
+                        required
+                        type="number"
+                        value={step.delay_days}
+                      />
+                    </label>
+                    <button
+                      aria-label={`Remove follow-up step ${index + 2}`}
+                      className="button button-secondary campaign-remove-step"
+                      onClick={() => removeFollowUpStep(index)}
+                      type="button"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                ))}
+                <button
+                  className="text-button campaign-add-step"
+                  disabled={campaignInput.follow_up_steps.length >= 10}
+                  onClick={addFollowUpStep}
+                  type="button"
+                >
+                  Add follow-up step
+                </button>
+              </fieldset>
+            )}
 
             <div className="campaign-form-section-title campaign-field-wide">
-              <h3>Sender setup</h3>
-              <p>Verify recipient mail routing and choose the sending accounts.</p>
+              <h2>Sender setup</h2>
             </div>
             <label className="campaign-verification-choice campaign-field-wide">
               <input
@@ -814,7 +808,6 @@ export function EmailCampaignsPage() {
                       />
                       <span>
                         <strong>{account.email_address}</strong>
-                        <small>Assigned to your account</small>
                       </span>
                     </label>
                   ))}
@@ -827,115 +820,117 @@ export function EmailCampaignsPage() {
                   </p>
                 )
               )}
-              {campaignInput.gmail_account_ids.length === 0 && (
-                <span className="campaign-field-error">
-                  Select at least one assigned Gmail account.
+              {accountsQuery.isSuccess &&
+                accounts.length > 0 &&
+                campaignInput.gmail_account_ids.length === 0 && (
+                <span className="campaign-field-hint">
+                  Select at least one account to continue.
                 </span>
-              )}
+                )}
             </fieldset>
 
             <div className="campaign-form-section-title campaign-field-wide">
-              <h3>Delivery settings</h3>
-              <p>Set account limits, message pacing, and the sending window.</p>
+              <h2>Delivery settings</h2>
             </div>
-            <label className="campaign-field">
-              Daily limit per account
-              <input
-                max={1000}
-                min={1}
-                onChange={(event) =>
-                  updateCampaignInput(
-                    "daily_limit_per_account",
-                    Number(event.target.value),
-                  )
-                }
-                required
-                type="number"
-                value={campaignInput.daily_limit_per_account}
-              />
-            </label>
-            <label className="campaign-field">
-              Timezone (IANA)
-              <input
-                autoComplete="off"
-                onChange={(event) =>
-                  updateCampaignInput("timezone", event.target.value)
-                }
-                placeholder="America/Chicago"
-                required
-                value={campaignInput.timezone}
-              />
-            </label>
-            <label className="campaign-field">
-              Minimum delay (seconds)
-              <input
-                max={86_400}
-                min={1}
-                onChange={(event) =>
-                  updateCampaignInput(
-                    "min_delay_seconds",
-                    Number(event.target.value),
-                  )
-                }
-                required
-                type="number"
-                value={campaignInput.min_delay_seconds}
-              />
-            </label>
-            <label className="campaign-field">
-              Maximum delay (seconds)
-              <input
-                max={86_400}
-                min={1}
-                onChange={(event) =>
-                  updateCampaignInput(
-                    "max_delay_seconds",
-                    Number(event.target.value),
-                  )
-                }
-                required
-                type="number"
-                value={campaignInput.max_delay_seconds}
-              />
-            </label>
-            <label className="campaign-field">
-              Send window starts
-              <select
-                onChange={(event) =>
-                  updateCampaignInput(
-                    "send_window_start_hour",
-                    Number(event.target.value),
-                  )
-                }
-                value={campaignInput.send_window_start_hour}
-              >
-                {Array.from({ length: 23 }, (_, hour) => (
-                  <option key={hour} value={hour}>
-                    {formatHour(hour)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="campaign-field">
-              Send window ends
-              <select
-                onChange={(event) =>
-                  updateCampaignInput(
-                    "send_window_end_hour",
-                    Number(event.target.value),
-                  )
-                }
-                value={campaignInput.send_window_end_hour}
-              >
-                {Array.from({ length: 23 }, (_, index) => index + 1).map(
-                  (hour) => (
+            <div className="campaign-delivery-grid campaign-field-wide">
+              <label className="campaign-field">
+                Daily limit per account
+                <input
+                  max={1000}
+                  min={1}
+                  onChange={(event) =>
+                    updateCampaignInput(
+                      "daily_limit_per_account",
+                      Number(event.target.value),
+                    )
+                  }
+                  required
+                  type="number"
+                  value={campaignInput.daily_limit_per_account}
+                />
+              </label>
+              <label className="campaign-field">
+                Timezone (IANA, e.g. America/Chicago)
+                <input
+                  autoComplete="off"
+                  onChange={(event) =>
+                    updateCampaignInput("timezone", event.target.value)
+                  }
+                  required
+                  value={campaignInput.timezone}
+                />
+              </label>
+              <label className="campaign-field">
+                Minimum delay (seconds)
+                <input
+                  max={86_400}
+                  min={1}
+                  onChange={(event) =>
+                    updateCampaignInput(
+                      "min_delay_seconds",
+                      Number(event.target.value),
+                    )
+                  }
+                  required
+                  type="number"
+                  value={campaignInput.min_delay_seconds}
+                />
+              </label>
+              <label className="campaign-field">
+                Maximum delay (seconds)
+                <input
+                  max={86_400}
+                  min={1}
+                  onChange={(event) =>
+                    updateCampaignInput(
+                      "max_delay_seconds",
+                      Number(event.target.value),
+                    )
+                  }
+                  required
+                  type="number"
+                  value={campaignInput.max_delay_seconds}
+                />
+              </label>
+              <label className="campaign-field">
+                Send window starts
+                <select
+                  onChange={(event) =>
+                    updateCampaignInput(
+                      "send_window_start_hour",
+                      Number(event.target.value),
+                    )
+                  }
+                  value={campaignInput.send_window_start_hour}
+                >
+                  {Array.from({ length: 23 }, (_, hour) => (
                     <option key={hour} value={hour}>
                       {formatHour(hour)}
                     </option>
-                  ),
-                )}
-              </select>
-            </label>
+                  ))}
+                </select>
+              </label>
+              <label className="campaign-field">
+                Send window ends
+                <select
+                  onChange={(event) =>
+                    updateCampaignInput(
+                      "send_window_end_hour",
+                      Number(event.target.value),
+                    )
+                  }
+                  value={campaignInput.send_window_end_hour}
+                >
+                  {Array.from({ length: 23 }, (_, index) => index + 1).map(
+                    (hour) => (
+                      <option key={hour} value={hour}>
+                        {formatHour(hour)}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </div>
             {campaignInput.min_delay_seconds >
               campaignInput.max_delay_seconds && (
               <p className="campaign-field-error campaign-field-wide" role="alert">
