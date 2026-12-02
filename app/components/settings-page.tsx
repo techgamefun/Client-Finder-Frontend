@@ -1150,10 +1150,8 @@ export function SettingsPage({
                 <p className="eyebrow">HYPESTAT</p>
                 <h2>API access and lookup behavior</h2>
                 <p className="panel-subtitle">
-                  The API key is stored as plaintext in the application
-                  database and sent only from the Agent to the indexing service.
-                  It is never
-                  returned to this page.
+                  The API key is used server-side to contact HypeStat and is
+                  never returned to this page.
                 </p>
               </div>
               <span
@@ -1164,16 +1162,6 @@ export function SettingsPage({
                   : "Not configured"}
               </span>
             </div>
-            <p className="settings-feedback">
-              Agent-to-indexing-service authentication:{" "}
-              <strong>
-                {settingsQuery.data.hypestat_service_auth_configured
-                  ? "configured"
-                  : "not configured"}
-              </strong>
-              . The shared token is kept in server environment settings and must
-              match the indexing-service value; it is not editable here.
-            </p>
             <form
               className="settings-form"
               onSubmit={(event) => {

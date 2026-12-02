@@ -968,7 +968,6 @@ export interface ApplicationSettings {
   octoparse_key_source: "database" | "unset";
   hypestat_configured: boolean;
   hypestat_auto_fetch_enabled: boolean;
-  hypestat_service_auth_configured: boolean;
   pagespeed_configured: boolean;
   pagespeed_key_source: "database" | "unset";
   ahrefs_configured: boolean;
