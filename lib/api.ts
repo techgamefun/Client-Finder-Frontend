@@ -322,11 +322,6 @@ export interface DiscoveryProviderJob {
   warning: string | null;
 }
 
-export interface DiscoveryIngestInput extends DiscoveryInput {
-  results: DiscoveryResult[];
-  search_id: string;
-}
-
 export interface DiscoveryWebsiteSaveInput extends DiscoveryInput {
   results: DiscoveryWebsiteInput[];
   search_id: string;
@@ -373,22 +368,6 @@ export interface DiscoveryResponse {
 }
 
 export type DiscoveryAiSearchResponse = DiscoveryResponse;
-
-export interface IngestResponse {
-  query: string;
-  results_found: number;
-  websites_created: number;
-  results_skipped: number;
-  websites_crawled: number;
-  websites_enriched: number;
-  contacts_added: number;
-  pagespeed_scans_queued: number;
-  crawl_failures: {
-    source_url: string;
-    detail: string;
-  }[];
-  pagespeed_jobs: PageSpeedScanJob[];
-}
 
 export interface DiscoveryWebsiteSaveResponse {
   query: string;
@@ -880,8 +859,23 @@ export interface WebsiteCorpusWordsResponse {
 
 export interface WebsiteReclassificationBatchResult {
   eligible_count: number;
-  recomputed_count: number;
+  queued_count: number;
+  already_queued_count: number;
   skipped_count: number;
+}
+
+export interface WebsiteClassificationJob {
+  id: string;
+  website_id: string;
+  website_url: string;
+  domain: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "skipped";
+  attempts: number;
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  completed_at: string | null;
 }
 
 export interface WebsiteBulkEnrichmentResult {
@@ -2233,15 +2227,6 @@ export function getSearchKeywordSuggestions(
   );
 }
 
-export function ingestWebsites(
-  input: DiscoveryIngestInput,
-): Promise<IngestResponse> {
-  return request<IngestResponse>("/discovery/ingest", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
 export function saveDiscoveryWebsites(
   input: DiscoveryWebsiteSaveInput,
 ): Promise<DiscoveryWebsiteSaveResponse> {
@@ -2369,16 +2354,59 @@ export async function updateWebsitesStatus(
   return result;
 }
 
-export function reclassifyWebsite(websiteId: string): Promise<WebsiteRecord> {
-  return request<WebsiteRecord>(`/websites/${websiteId}/reclassify`, {
-    method: "POST",
-  });
+export function reclassifyWebsite(
+  websiteId: string,
+): Promise<WebsiteClassificationJob> {
+  return request<WebsiteClassificationJob>(
+    `/websites/${websiteId}/reclassify`,
+    {
+      method: "POST",
+    },
+  );
 }
 
 export function reclassifyUnclassifiedWebsites(): Promise<WebsiteReclassificationBatchResult> {
   return request<WebsiteReclassificationBatchResult>(
     "/websites/reclassify-unclassified",
     { method: "POST" },
+  );
+}
+
+export function getWebsiteClassificationJob(
+  jobId: string,
+): Promise<WebsiteClassificationJob> {
+  return request<WebsiteClassificationJob>(
+    `/websites/classification-jobs/${jobId}`,
+  );
+}
+
+export function getWebsiteClassificationJobsPage(
+  params: QueueJobsPageParams = {},
+): Promise<QueueJobsPage<WebsiteClassificationJob>> {
+  const query = queueJobsQuery(params);
+  return request<QueueJobsPage<WebsiteClassificationJob>>(
+    `/websites/classification-jobs${query ? `?${query}` : ""}`,
+  );
+}
+
+export function retryWebsiteClassificationJob(
+  jobId: string,
+): Promise<WebsiteClassificationJob> {
+  return request<WebsiteClassificationJob>(
+    `/websites/classification-jobs/${jobId}/retry`,
+    { method: "POST" },
+  );
+}
+
+export function retryWebsiteClassificationJobs(
+  jobIds: string[],
+): Promise<BatchJobRetryResponse> {
+  return request<BatchJobRetryResponse>(
+    "/websites/classification-jobs/retry-batch",
+    {
+      method: "POST",
+      body: JSON.stringify({ job_ids: jobIds }),
+    },
   );
 }
 

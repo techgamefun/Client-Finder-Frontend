@@ -1409,7 +1409,7 @@ export function WebsitesPage() {
   });
   const reclassifyMutation = useMutation({
     mutationFn: reclassifyWebsite,
-    onSuccess: async (updatedWebsite) => {
+    onSuccess: async (job) => {
       await Promise.all([
         queryClient.invalidateQueries({
           queryKey: ["websites", "registry-page"],
@@ -1417,9 +1417,17 @@ export function WebsitesPage() {
         queryClient.invalidateQueries({
           queryKey: ["websites", "registry-facets"],
         }),
+        queryClient.invalidateQueries({
+          queryKey: ["website-classification", "queue-jobs"],
+        }),
       ]);
       void queryClient.invalidateQueries({
-        queryKey: ["website-detail", updatedWebsite.id],
+        queryKey: ["website-detail", job.website_id],
+      });
+      showToast({
+        type: "success",
+        title: "Classification queued",
+        message: `${job.domain} was added to the background classification queue.`,
       });
     },
   });
@@ -1429,11 +1437,17 @@ export function WebsitesPage() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["websites"] }),
         queryClient.invalidateQueries({ queryKey: ["website-detail"] }),
+        queryClient.invalidateQueries({
+          queryKey: ["website-classification", "queue-jobs"],
+        }),
       ]);
       showToast({
         type: "success",
-        title: "Website classification updated",
-        message: `Reclassified ${result.recomputed_count} website${result.recomputed_count === 1 ? "" : "s"}${result.skipped_count ? `; skipped ${result.skipped_count} without enough saved crawl data` : ""}.`,
+        title: "Website classification queued",
+        message:
+          `Queued ${result.queued_count} website${result.queued_count === 1 ? "" : "s"}` +
+          `${result.already_queued_count ? `; ${result.already_queued_count} already queued` : ""}` +
+          `${result.skipped_count ? `; skipped ${result.skipped_count} because saved crawl data was missing` : ""}.`,
       });
     },
     onError: (error: Error) => {
@@ -3294,29 +3308,31 @@ export function WebsitesPage() {
         )}
         {reclassifyMutation.isError && (
           <div className="alert alert-error" role="alert">
-            Could not recompute website classification:{" "}
+            Could not queue website classification:{" "}
             {reclassifyMutation.error.message}
           </div>
         )}
         {reclassifyMutation.isSuccess && (
           <div className="alert alert-success" role="status">
-            Recomputed Website Type and Site Topic for{" "}
+            Queued background classification for{" "}
             {reclassifyMutation.data.domain}.
           </div>
         )}
         {reclassifyAllMutation.isError && (
           <div className="alert alert-error" role="alert">
-            Could not recompute missing website classifications:{" "}
+            Could not queue missing website classifications:{" "}
             {reclassifyAllMutation.error.message}
           </div>
         )}
         {reclassifyAllMutation.isSuccess && (
           <div className="alert alert-success" role="status">
-            Recomputed both fields for{" "}
-            {reclassifyAllMutation.data.recomputed_count} of{" "}
+            Queued{" "}
+            {reclassifyAllMutation.data.queued_count} of{" "}
             {reclassifyAllMutation.data.eligible_count} eligible websites.
+            {reclassifyAllMutation.data.already_queued_count > 0 &&
+              ` ${reclassifyAllMutation.data.already_queued_count} already queued.`}
             {reclassifyAllMutation.data.skipped_count > 0 &&
-              ` Skipped ${reclassifyAllMutation.data.skipped_count} without saved homepage signals.`}
+              ` Skipped ${reclassifyAllMutation.data.skipped_count} because saved crawl data was missing.`}
           </div>
         )}
         {corpusWordsQuery.isError && (

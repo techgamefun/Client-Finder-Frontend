@@ -18,6 +18,7 @@ import {
   addExcludedDomainsBatch,
   completeWebsiteCrawlJobManually,
   getWebsiteCorpusAnalysisJobsPage,
+  getWebsiteClassificationJobsPage,
   getApplicationSettings,
   getPageSpeedScanJobs,
   getWebsiteCrawlJobFailureReasons,
@@ -25,6 +26,8 @@ import {
   getWebsiteHypeStatJobsPage,
   retryWebsiteCorpusAnalysisJob,
   retryWebsiteCorpusAnalysisJobs,
+  retryWebsiteClassificationJob,
+  retryWebsiteClassificationJobs,
   retryWebsiteHypeStatJob,
   retryWebsiteHypeStatJobs,
   retryPageSpeedScanJob,
@@ -37,6 +40,7 @@ import {
   type ManualEnrichmentStatus,
   type QueueJobsPageParams,
   type WebsiteCorpusAnalysisJob,
+  type WebsiteClassificationJob,
   type WebsiteCrawlJobResponse,
   type WebsiteHypeStatFetchJob,
 } from "@/lib/api";
@@ -50,7 +54,12 @@ import { formatSiteType } from "@/lib/site-type";
 import { useToast } from "./toast-provider";
 import { TableLoading } from "./page-loading";
 
-type QueueKind = "crawler" | "pagespeed" | "keywords" | "hypestat";
+type QueueKind =
+  | "crawler"
+  | "pagespeed"
+  | "keywords"
+  | "hypestat"
+  | "classification";
 
 interface QueueJob {
   id: string;
@@ -88,6 +97,12 @@ const queueConfig = {
     description:
       "Monitor background HypeStat profile lookups, their progress, duration, and any failures.",
     label: "HYPESTAT PROFILES",
+  },
+  classification: {
+    title: "Website classification queue",
+    description:
+      "Track background reclassification jobs and retry failed websites.",
+    label: "WEBSITE CLASSIFICATION",
   },
 } satisfies Record<
   QueueKind,
@@ -156,6 +171,23 @@ function normalizeHypeStatJob(job: WebsiteHypeStatFetchJob): QueueJob {
   };
 }
 
+function normalizeClassificationJob(
+  job: WebsiteClassificationJob,
+): QueueJob {
+  return {
+    id: job.id,
+    websiteUrl: job.website_url,
+    siteType: null,
+    detail: "Website classification",
+    status: job.status,
+    error: job.status === "failed" ? job.error : null,
+    skipReason: job.status === "skipped" ? job.error : null,
+    createdAt: job.created_at,
+    startedAt: job.started_at,
+    completedAt: job.completed_at,
+  };
+}
+
 async function excludeQueueJobsInBatches(
   jobs: QueueJob[],
 ): Promise<{ createdCount: number; updatedCount: number; totalCount: number }> {
@@ -215,7 +247,9 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
         ? "PageSpeed"
         : kind === "hypestat"
           ? "HypeStat profile"
-          : "keyword generation";
+          : kind === "classification"
+            ? "website classification"
+            : "keyword generation";
   const showToast = useToast();
   const queryClient = useQueryClient();
   const [selectedState, setSelectedState] = useState<{
@@ -320,6 +354,16 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
     enabled: kind === "hypestat",
     refetchInterval: kind === "hypestat" ? 5_000 : false,
   });
+  const classificationJobsQuery = useQuery({
+    queryKey: ["website-classification", "queue-jobs", queueParams],
+    queryFn: () => getWebsiteClassificationJobsPage(queueParams),
+    select: (result) => ({
+      ...result,
+      items: result.items.map(normalizeClassificationJob),
+    }),
+    enabled: kind === "classification",
+    refetchInterval: kind === "classification" ? 5_000 : false,
+  });
   const pageSpeedSettingsQuery = useQuery({
     queryKey: ["application-settings"],
     queryFn: getApplicationSettings,
@@ -333,7 +377,9 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
         ? pageSpeedJobsQuery
         : kind === "keywords"
           ? corpusAnalysisJobsQuery
-          : hypestatJobsQuery;
+          : kind === "hypestat"
+            ? hypestatJobsQuery
+            : classificationJobsQuery;
   const canRetryJobs =
     kind !== "pagespeed" ||
     pageSpeedSettingsQuery.data?.pagespeed_configured === true;
@@ -345,6 +391,8 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
         await retryWebsiteCorpusAnalysisJob(jobId);
       } else if (kind === "hypestat") {
         await retryWebsiteHypeStatJob(jobId);
+      } else if (kind === "classification") {
+        await retryWebsiteClassificationJob(jobId);
       } else {
         await retryPageSpeedScanJob(jobId);
       }
@@ -481,9 +529,13 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
               ? await retryWebsiteCorpusAnalysisJobs(
                   failedJobs.map((job) => job.id),
                 )
-              : await retryWebsiteHypeStatJobs(
-                  failedJobs.map((job) => job.id),
-                );
+                : kind === "hypestat"
+                  ? await retryWebsiteHypeStatJobs(
+                      failedJobs.map((job) => job.id),
+                    )
+                  : await retryWebsiteClassificationJobs(
+                      failedJobs.map((job) => job.id),
+                    );
       const jobsById = new Map(failedJobs.map((job) => [job.id, job]));
 
       return {
@@ -629,7 +681,9 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
         className={`queue-stats-grid ${
           kind === "crawler"
             ? "queue-stats-grid-crawler"
-            : kind === "keywords" || kind === "hypestat"
+            : kind === "keywords" ||
+                kind === "hypestat" ||
+                kind === "classification"
               ? "queue-stats-grid-keywords"
               : ""
         }`}
@@ -666,7 +720,9 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
             value={manualCount}
           />
         )}
-        {(kind === "keywords" || kind === "hypestat") && (
+        {(kind === "keywords" ||
+          kind === "hypestat" ||
+          kind === "classification") && (
           <QueueStat
             active={statusFilter === "skipped"}
             label="Skipped"
@@ -731,6 +787,8 @@ export function JobQueuePage({ kind }: { kind: QueueKind }) {
                 ? " Status refreshes automatically every five seconds."
                 : kind === "hypestat"
                   ? " HypeStat job status refreshes automatically every five seconds."
+                  : kind === "classification"
+                    ? " Classification job status refreshes automatically every five seconds."
                   : ""}
             </p>
           </div>

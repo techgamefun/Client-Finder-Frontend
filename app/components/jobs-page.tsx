@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   getApplicationSettings,
+  getWebsiteClassificationJobsPage,
   getPageSpeedScanJobs,
   getWebsiteCorpusAnalysisJobsPage,
   getWebsiteCrawlJobsPage,
@@ -13,7 +14,12 @@ import {
 } from "@/lib/api";
 import { JobQueuePage } from "./job-queue-page";
 
-type JobQueueKind = "crawler" | "pagespeed" | "keywords" | "hypestat";
+type JobQueueKind =
+  | "crawler"
+  | "pagespeed"
+  | "keywords"
+  | "hypestat"
+  | "classification";
 
 const firstQueuePage: QueueJobsPageParams = {
   page: 1,
@@ -50,10 +56,16 @@ function prefetchQueue(
       queryFn: () => getWebsiteCorpusAnalysisJobsPage(firstQueuePage),
       staleTime: 30_000,
     });
-  } else {
+  } else if (kind === "hypestat") {
     void queryClient.prefetchQuery({
       queryKey: ["hypestat", "queue-jobs", firstQueuePage],
       queryFn: () => getWebsiteHypeStatJobsPage(firstQueuePage),
+      staleTime: 30_000,
+    });
+  } else {
+    void queryClient.prefetchQuery({
+      queryKey: ["website-classification", "queue-jobs", firstQueuePage],
+      queryFn: () => getWebsiteClassificationJobsPage(firstQueuePage),
       staleTime: 30_000,
     });
   }
@@ -70,6 +82,8 @@ export function JobsPage({ kind: initialKind }: { kind: JobQueueKind }) {
         ? "keywords"
         : tab === "hypestat"
           ? "hypestat"
+          : tab === "classification"
+            ? "classification"
         : tab === "crawler"
           ? "crawler"
           : initialKind;
@@ -78,6 +92,7 @@ export function JobsPage({ kind: initialKind }: { kind: JobQueueKind }) {
     { kind: "pagespeed", label: "PageSpeed" },
     { kind: "hypestat", label: "HypeStat" },
     { kind: "keywords", label: "Keywords" },
+    { kind: "classification", label: "Classification" },
   ];
 
   return (
