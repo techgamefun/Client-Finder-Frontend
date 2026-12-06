@@ -9,7 +9,7 @@ import {
   LayoutDashboard,
   Mail,
   Megaphone,
-  Workflow,
+  Shield,
   type LucideIcon,
 } from "lucide-react";
 
@@ -23,6 +23,7 @@ export interface NavigationItem {
   icon: LucideIcon;
   badgeKey?: NavigationBadgeKey;
   role?: NavigationRole;
+  platformAdminOnly?: boolean;
   children?: NavigationItem[];
 }
 
@@ -34,6 +35,19 @@ export interface NavigationSection {
 }
 
 export const navigationSections: NavigationSection[] = [
+  {
+    id: "platform",
+    label: "Platform",
+    items: [
+      {
+        id: "platform-admin",
+        label: "Platform admin",
+        href: "/admin",
+        icon: Shield,
+        platformAdminOnly: true,
+      },
+    ],
+  },
   {
     id: "administration",
     label: "Administration",
@@ -126,13 +140,6 @@ export const navigationSections: NavigationSection[] = [
     id: "activity",
     label: "Activity",
     items: [
-      {
-        id: "jobs",
-        label: "Jobs",
-        href: "/jobs",
-        icon: Workflow,
-        badgeKey: "jobs",
-      },
       {
         id: "excluded-domains",
         label: "Excluded domains",

@@ -37,6 +37,7 @@ import {
   getWebsiteEnrichmentCounts,
   getWebsiteRegistryFacets,
   getWebsiteRegistryPage,
+  getWebsiteRegistryStats,
   getWebsiteGroups,
   crawlWebsite,
   reclassifyWebsite,
@@ -1021,6 +1022,12 @@ export function WebsitesPage() {
   const [expandedWebsiteIds, setExpandedWebsiteIds] = useState<Set<string>>(
     () => new Set(),
   );
+  const [expandedPhoneWebsiteIds, setExpandedPhoneWebsiteIds] = useState<
+    Set<string>
+  >(() => new Set());
+  const [expandedEmailWebsiteIds, setExpandedEmailWebsiteIds] = useState<
+    Set<string>
+  >(() => new Set());
 
   useEffect(
     () => () => {
@@ -1148,12 +1155,21 @@ export function WebsitesPage() {
   const websitesQuery = useQuery({
     queryKey: websiteRegistryPageQueryKey(registryParams),
     queryFn: () => getWebsiteRegistryPage(registryParams),
+    enabled: authSessionQuery.isSuccess,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const websiteStatsQuery = useQuery({
+    queryKey: ["websites", "registry-stats"],
+    queryFn: getWebsiteRegistryStats,
+    enabled: websitesQuery.isSuccess,
     staleTime: 60_000,
     retry: false,
   });
   const websiteGroupsQuery = useQuery({
     queryKey: ["websites", "groups"],
     queryFn: getWebsiteGroups,
+    enabled: authSessionQuery.isSuccess && websitesQuery.isSuccess,
     staleTime: 60_000,
     retry: false,
   });
@@ -1569,7 +1585,7 @@ export function WebsitesPage() {
     retry: false,
     refetchInterval: (query) =>
       (query.state.data?.pending_website_ids.length ?? 0) > 0
-        ? 5_000
+        ? 15_000
         : false,
   });
   const corpusWordsByWebsite = new Map(
@@ -1629,14 +1645,10 @@ export function WebsitesPage() {
     value: key,
     label,
   }));
-  const indexedWebsiteCount = websitesQuery.data?.indexed_count ?? 0;
-  const websiteCount = websitesQuery.data?.website_count ?? 0;
-  const filteredWebsiteCount = websitesQuery.data?.total_count ?? 0;
-  const pageCount = Math.max(
-    1,
-    Math.ceil(filteredWebsiteCount / pageSize),
-  );
-  const visiblePage = Math.min(currentPage, pageCount);
+  const indexedWebsiteCount = websiteStatsQuery.data?.indexed_count;
+  const websiteCount = websiteStatsQuery.data?.website_count;
+  const filteredWebsiteCount = websitesQuery.data?.total_count;
+  const visiblePage = currentPage;
   const selectedWebsiteIds = new Set(selectedWebsiteRecords.keys());
   const selectedPageCount = pageWebsites.filter((website) =>
     selectedWebsiteIds.has(website.id),
@@ -2379,28 +2391,27 @@ export function WebsitesPage() {
               value={search}
             />
           </label>
-          {websiteGroups.length > 0 && (
-            <label
-              className={`website-group-filter${websiteGroupFilterId ? " is-active" : ""}`}
+          <label
+            className={`website-group-filter${websiteGroupFilterId ? " is-active" : ""}`}
+          >
+            <span className="sr-only">Filter by website group</span>
+            <select
+              aria-label="Filter by website group"
+              disabled={websiteGroupsQuery.isLoading}
+              onChange={(event) => {
+                resetPage();
+                setWebsiteGroupFilterId(event.target.value);
+              }}
+              value={websiteGroupFilterId}
             >
-              <span className="sr-only">Filter by website group</span>
-              <select
-                aria-label="Filter by website group"
-                onChange={(event) => {
-                  resetPage();
-                  setWebsiteGroupFilterId(event.target.value);
-                }}
-                value={websiteGroupFilterId}
-              >
-                <option value="">All websites</option>
-                {websiteGroups.map((group) => (
-                  <option key={group.id} value={group.id}>
-                    {group.name} ({group.website_count})
-                  </option>
-                ))}
-              </select>
-            </label>
-          )}
+              <option value="">All websites</option>
+              {websiteGroups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {group.name} ({group.website_count})
+                </option>
+              ))}
+            </select>
+          </label>
           <button
             aria-controls="website-filter-dialog"
             aria-expanded={filtersOpen}
@@ -3348,6 +3359,18 @@ export function WebsitesPage() {
             </button>
           </div>
         )}
+        {websiteStatsQuery.isError && (
+          <div className="alert alert-error" role="alert">
+            Could not load website totals: {websiteStatsQuery.error.message}{" "}
+            <button
+              className="button button-secondary"
+              onClick={() => void websiteStatsQuery.refetch()}
+              type="button"
+            >
+              Retry totals
+            </button>
+          </div>
+        )}
         {facetsQuery.isError && (
           <div className="alert alert-error" role="alert">
             Could not load website filter options: {facetsQuery.error.message}{" "}
@@ -3398,9 +3421,9 @@ export function WebsitesPage() {
                 <Plus aria-hidden="true" size={15} strokeWidth={2} />
                 Add websites
               </button>
-            ) : (
+            ) : websiteCount !== undefined ? (
               <span>Try another search or site type.</span>
-            )}
+            ) : null}
           </div>
         ) : (
           <>
@@ -3704,11 +3727,41 @@ export function WebsitesPage() {
                             className="website-table-emails"
                             title={website.emails.join("\n")}
                           >
-                            {website.emails.slice(0, 2).map((email) => (
+                            {(
+                              expandedEmailWebsiteIds.has(website.id)
+                                ? website.emails
+                                : website.emails.slice(0, 1)
+                            ).map((email) => (
                               <span key={email}>{email}</span>
                             ))}
-                            {website.emails.length > 2 && (
-                              <span>+{website.emails.length - 2} more</span>
+                            {website.emails.length > 1 && (
+                              <button
+                                aria-expanded={expandedEmailWebsiteIds.has(
+                                  website.id,
+                                )}
+                                aria-label={
+                                  expandedEmailWebsiteIds.has(website.id)
+                                    ? `Show fewer emails for ${website.domain}`
+                                    : `Show ${website.emails.length - 1} more emails for ${website.domain}`
+                                }
+                                className="website-table-expand-toggle"
+                                onClick={() =>
+                                  setExpandedEmailWebsiteIds((current) => {
+                                    const next = new Set(current);
+                                    if (next.has(website.id)) {
+                                      next.delete(website.id);
+                                    } else {
+                                      next.add(website.id);
+                                    }
+                                    return next;
+                                  })
+                                }
+                                type="button"
+                              >
+                                {expandedEmailWebsiteIds.has(website.id)
+                                  ? "Show less"
+                                  : `+${website.emails.length - 1} more`}
+                              </button>
                             )}
                           </div>
                         ) : (
@@ -3726,11 +3779,41 @@ export function WebsitesPage() {
                             className="website-table-phones"
                             title={website.phones.join("\n")}
                           >
-                            {website.phones.slice(0, 2).map((phone) => (
+                            {(
+                              expandedPhoneWebsiteIds.has(website.id)
+                                ? website.phones
+                                : website.phones.slice(0, 1)
+                            ).map((phone) => (
                               <span key={phone}>{phone}</span>
                             ))}
-                            {website.phones.length > 2 && (
-                              <span>+{website.phones.length - 2} more</span>
+                            {website.phones.length > 1 && (
+                              <button
+                                aria-expanded={expandedPhoneWebsiteIds.has(
+                                  website.id,
+                                )}
+                                aria-label={
+                                  expandedPhoneWebsiteIds.has(website.id)
+                                    ? `Show fewer phone numbers for ${website.domain}`
+                                    : `Show ${website.phones.length - 1} more phone numbers for ${website.domain}`
+                                }
+                                className="website-table-expand-toggle"
+                                onClick={() =>
+                                  setExpandedPhoneWebsiteIds((current) => {
+                                    const next = new Set(current);
+                                    if (next.has(website.id)) {
+                                      next.delete(website.id);
+                                    } else {
+                                      next.add(website.id);
+                                    }
+                                    return next;
+                                  })
+                                }
+                                type="button"
+                              >
+                                {expandedPhoneWebsiteIds.has(website.id)
+                                  ? "Show less"
+                                  : `+${website.phones.length - 1} more`}
+                              </button>
                             )}
                           </div>
                         ) : (
@@ -4121,12 +4204,17 @@ export function WebsitesPage() {
             <div className="table-footer">
               <span>
                 Showing{" "}
-                {filteredWebsiteCount === 0
+                {pageWebsites.length === 0
                   ? 0
                   : (visiblePage - 1) * pageSize + 1}
-                –{Math.min(visiblePage * pageSize, filteredWebsiteCount)} of{" "}
-                {filteredWebsiteCount} websites
-                {websiteCount !== indexedWebsiteCount &&
+                –{(visiblePage - 1) * pageSize + pageWebsites.length}
+                {filteredWebsiteCount === null ||
+                filteredWebsiteCount === undefined
+                  ? " websites"
+                  : ` of ${filteredWebsiteCount} websites`}
+                {websiteCount !== undefined &&
+                  indexedWebsiteCount !== undefined &&
+                  websiteCount !== indexedWebsiteCount &&
                   ` (${indexedWebsiteCount} crawled overall)`}
               </span>
               <div className="pagination-controls">
@@ -4157,12 +4245,19 @@ export function WebsitesPage() {
                   Previous
                 </button>
                 <span>
-                  {visiblePage} / {pageCount}
+                  {visiblePage}
+                  {filteredWebsiteCount === null ||
+                  filteredWebsiteCount === undefined
+                    ? ""
+                    : ` / ${Math.max(
+                        1,
+                        Math.ceil(filteredWebsiteCount / pageSize),
+                      )}`}
                 </span>
                 <button
                   aria-label="Next page"
                   className="pagination-button"
-                  disabled={visiblePage >= pageCount}
+                  disabled={!websitesQuery.data?.has_more}
                   onClick={() => setCurrentPage(visiblePage + 1)}
                   type="button"
                 >

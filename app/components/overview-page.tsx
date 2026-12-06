@@ -104,7 +104,7 @@ export function OverviewPage({
   const sessionQuery = useQuery({
     queryKey: ["auth-session"],
     queryFn: getAuthSession,
-    enabled: adminDashboard,
+    enabled: true,
     retry: false,
   });
   const overviewQuery = useQuery({
@@ -408,7 +408,12 @@ export function OverviewPage({
       <section aria-label="Pipeline insights" className="overview-insight-grid">
         <PipelineWidget query={overviewQuery} />
         <CoverageWidget query={overviewQuery} />
-        <JobsWidget query={overviewQuery} />
+        <JobsWidget
+          isPlatformAdmin={
+            sessionQuery.data?.user.is_platform_admin ?? false
+          }
+          query={overviewQuery}
+        />
       </section>
 
       {adminDashboard && (
@@ -999,7 +1004,14 @@ function CoverageWidget({ query }: { query: OverviewQuery }) {
   );
 }
 
-function JobsWidget({ query }: { query: OverviewQuery }) {
+function JobsWidget({
+  isPlatformAdmin,
+  query,
+}: {
+  isPlatformAdmin: boolean;
+  query: OverviewQuery;
+}) {
+  if (!isPlatformAdmin) return null;
   const data = query.data?.jobs;
   const hasJobs = Boolean(
     data &&

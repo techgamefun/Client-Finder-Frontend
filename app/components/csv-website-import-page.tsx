@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -9,9 +9,11 @@ import {
   Upload,
 } from "lucide-react";
 import {
-  crawlWebsites,
+  getAuthSession,
   getWebsiteCrawlJobs,
   getWebsites,
+  getWebsiteCrawlImport,
+  startWebsiteCrawlImport,
 } from "@/lib/api";
 import { parseCsvRecords } from "@/lib/csv";
 import { useToast } from "./toast-provider";
@@ -24,13 +26,14 @@ interface CsvWebsiteRow {
 }
 
 interface CsvImportResult {
+  importId: string;
   queuedUrls: string[];
   excluded: { websiteUrl: string; reason: string }[];
   failures: { websiteUrl: string; message: string }[];
 }
 
-const MAX_CSV_FILE_BYTES = 1_000_000;
-const MAX_CSV_ROWS = 100;
+const MAX_CSV_FILE_BYTES = 10_000_000;
+const MAX_CSV_ROWS = 10_000;
 
 export function CsvWebsiteImportPage({
   returnToWebsites = false,
@@ -44,12 +47,20 @@ export function CsvWebsiteImportPage({
   const [csvFileName, setCsvFileName] = useState("");
   const [csvFileSize, setCsvFileSize] = useState<number | null>(null);
   const [csvRows, setCsvRows] = useState<CsvWebsiteRow[]>([]);
+  const [csvImportId, setCsvImportId] = useState<string | null>(null);
   const [csvFileError, setCsvFileError] = useState<string | null>(null);
   const [csvProgressTotal, setCsvProgressTotal] = useState(0);
   const [isCsvDragging, setIsCsvDragging] = useState(false);
   const [isCsvReading, setIsCsvReading] = useState(false);
   const [isRefreshingDuplicates, setIsRefreshingDuplicates] = useState(false);
   const [duplicateChecksEnabled, setDuplicateChecksEnabled] = useState(false);
+  const sessionQuery = useQuery({
+    queryKey: ["auth-session"],
+    queryFn: getAuthSession,
+    retry: false,
+  });
+  const isPlatformAdmin =
+    sessionQuery.data?.user.is_platform_admin ?? false;
 
   const websitesQuery = useQuery({
     queryKey: ["websites"],
@@ -59,7 +70,7 @@ export function CsvWebsiteImportPage({
   const crawlerJobsQuery = useQuery({
     queryKey: ["crawler", "queue-jobs"],
     queryFn: getWebsiteCrawlJobs,
-    enabled: duplicateChecksEnabled,
+    enabled: duplicateChecksEnabled && isPlatformAdmin,
   });
   const websiteDomains = useMemo(
     () =>
@@ -89,21 +100,20 @@ export function CsvWebsiteImportPage({
       setCsvProgressTotal(rows.length);
 
       try {
-        const result = await crawlWebsites({
+        const result = await startWebsiteCrawlImport({
           website_urls: rows.map((row) => row.websiteUrl),
         });
         return {
-          queuedUrls: result.jobs.map((job) => job.website_url),
-          excluded: result.excluded.map((item) => ({
-            websiteUrl: item.website_url,
-            reason: item.reason,
-          })),
+          importId: result.id,
+          queuedUrls: [],
+          excluded: [],
           failures: [],
         };
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Unexpected error.";
         return {
+          importId: "",
           queuedUrls: [],
           excluded: [],
           failures: rows.map((row) => ({
@@ -114,51 +124,119 @@ export function CsvWebsiteImportPage({
       }
     },
     onSuccess: async (result) => {
-      if (result.failures.length > 0 || result.excluded.length > 0) {
+      if (result.failures.length > 0) {
         showToast({
-          type:
-            result.failures.length > 0 &&
-            result.queuedUrls.length === 0 &&
-            result.excluded.length === 0
-              ? "error"
-              : "warning",
-          title:
-            result.queuedUrls.length > 0 || result.excluded.length > 0
-              ? "Import partially completed"
-              : "Import could not be queued",
-          message: `Queued ${result.queuedUrls.length}; excluded ${result.excluded.length}; failed ${result.failures.length}. See the import summary for details.`,
+          type: "error",
+          title: "Import could not be started",
+          message: `${result.failures.length} websites failed to start. See the import summary for details.`,
         });
-      } else {
+      } else if (result.importId) {
+        setCsvImportId(result.importId);
         showToast({
           type: "success",
-          title: "Import queued",
-          message: `${result.queuedUrls.length} websites were added to the crawl queue.`,
+          title: "Website import started",
+          message: `${csvProgressTotal} websites are being added in the background.`,
         });
       }
       await Promise.all([
-        crawlerJobsQuery.refetch(),
+        ...(isPlatformAdmin ? [crawlerJobsQuery.refetch()] : []),
         queryClient.invalidateQueries({ queryKey: ["websites"] }),
       ]);
     },
   });
-  const queuedByImport = new Set(
-    (csvImportMutation.data?.queuedUrls ?? [])
-      .map((websiteUrl) => getDomainKey(websiteUrl))
-      .filter((domain): domain is string => domain !== null),
-  );
+  const csvImportStatusQuery = useQuery({
+    queryKey: ["website-crawl-import", csvImportId],
+    queryFn: () => getWebsiteCrawlImport(csvImportId!),
+    enabled: csvImportId !== null,
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.status === "queued" ||
+      query.state.data?.status === "processing"
+        ? 1_000
+        : false,
+  });
+  const csvImportStatus = csvImportStatusQuery.data;
+  const csvImportIsActive =
+    csvImportStatus?.status === "queued" ||
+    csvImportStatus?.status === "processing";
+  const completedImportToastRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (
+      csvImportStatus?.status === "failed" &&
+      completedImportToastRef.current !== csvImportStatus.id
+    ) {
+      completedImportToastRef.current = csvImportStatus.id;
+      showToast({
+        type: "error",
+        title: "Website import failed",
+        message: csvImportStatus.error ?? "The import could not be completed.",
+      });
+      return;
+    }
+
+    if (
+      !csvImportStatus ||
+      csvImportStatus.status !== "completed" ||
+      completedImportToastRef.current === csvImportStatus.id
+    ) {
+      return;
+    }
+
+    completedImportToastRef.current = csvImportStatus.id;
+    showToast({
+      type: csvImportStatus.excluded_count > 0 ? "warning" : "success",
+      title:
+        csvImportStatus.excluded_count > 0
+          ? "Website import completed with exclusions"
+          : "Website import completed",
+      message: `${csvImportStatus.queued_count} queued; ${csvImportStatus.excluded_count} excluded; ${csvImportStatus.duplicate_count} duplicates skipped.`,
+    });
+    void Promise.all([
+      ...(isPlatformAdmin ? [crawlerJobsQuery.refetch()] : []),
+      queryClient.invalidateQueries({ queryKey: ["websites"] }),
+    ]);
+  }, [
+    csvImportStatus,
+    crawlerJobsQuery,
+    isPlatformAdmin,
+    queryClient,
+    showToast,
+  ]);
   const excludedByImport = new Map<string, string>();
   for (const item of csvImportMutation.data?.excluded ?? []) {
     const domain = getDomainKey(item.websiteUrl);
     if (domain !== null) excludedByImport.set(domain, item.reason);
   }
+  for (const item of csvImportStatus?.excluded_details ?? []) {
+    const domain = getDomainKey(item.website_url);
+    if (domain !== null) excludedByImport.set(domain, item.reason);
+  }
+  const queuedByImport = new Set(
+    csvImportStatus?.status === "completed"
+      ? csvRows
+          .filter(
+            (row) =>
+              !row.error &&
+              row.domainKey !== null &&
+              !websiteDomains.has(row.domainKey) &&
+              !excludedByImport.has(row.domainKey),
+          )
+          .map((row) => row.domainKey)
+          .filter((domain): domain is string => domain !== null)
+      : (csvImportMutation.data?.queuedUrls ?? [])
+          .map((websiteUrl) => getDomainKey(websiteUrl))
+          .filter((domain): domain is string => domain !== null),
+  );
   const duplicateCheckLoading =
     isRefreshingDuplicates ||
     websitesQuery.isFetching ||
-    crawlerJobsQuery.isFetching;
-  const duplicateCheckError = websitesQuery.isError || crawlerJobsQuery.isError;
+    (isPlatformAdmin && crawlerJobsQuery.isFetching);
+  const duplicateCheckError =
+    websitesQuery.isError ||
+    (isPlatformAdmin && crawlerJobsQuery.isError);
   const duplicateChecksReady =
     websitesQuery.isSuccess &&
-    crawlerJobsQuery.isSuccess &&
+    (!isPlatformAdmin || crawlerJobsQuery.isSuccess) &&
     !duplicateCheckLoading;
   const importableRows = duplicateChecksReady
     ? csvRows.filter(
@@ -208,6 +286,7 @@ export function CsvWebsiteImportPage({
     if (
       !file ||
       csvImportMutation.isPending ||
+      csvImportIsActive ||
       isCsvReading ||
       duplicateCheckLoading
     ) {
@@ -220,8 +299,10 @@ export function CsvWebsiteImportPage({
     setCsvFileName(file.name);
     setCsvFileSize(file.size);
     setCsvRows([]);
+    setCsvImportId(null);
     setCsvFileError(null);
     setCsvProgressTotal(0);
+    completedImportToastRef.current = null;
     setIsCsvReading(true);
     csvImportMutation.reset();
 
@@ -249,7 +330,9 @@ export function CsvWebsiteImportPage({
     try {
       await Promise.all([
         websitesQuery.refetch({ throwOnError: false }),
-        crawlerJobsQuery.refetch({ throwOnError: false }),
+        ...(isPlatformAdmin
+          ? [crawlerJobsQuery.refetch({ throwOnError: false })]
+          : []),
       ]);
     } finally {
       setIsRefreshingDuplicates(false);
@@ -260,8 +343,10 @@ export function CsvWebsiteImportPage({
     setCsvFileName("");
     setCsvFileSize(null);
     setCsvRows([]);
+    setCsvImportId(null);
     setCsvFileError(null);
     setCsvProgressTotal(0);
+    completedImportToastRef.current = null;
     csvImportMutation.reset();
     if (csvInputRef.current) csvInputRef.current.value = "";
   }
@@ -441,7 +526,7 @@ export function CsvWebsiteImportPage({
             </button>
           </div>
         )}
-        {csvFileName && crawlerJobsQuery.isError && (
+        {csvFileName && isPlatformAdmin && crawlerJobsQuery.isError && (
           <div className="queue-csv-query-error alert alert-error" role="alert">
             <span>
               Could not check active crawl jobs:{" "}
@@ -590,13 +675,16 @@ export function CsvWebsiteImportPage({
                   !duplicateChecksReady ||
                   duplicateCheckError ||
                   csvImportMutation.isPending ||
+                  csvImportIsActive ||
                   isCsvReading
                 }
                 onClick={() => csvImportMutation.mutate(importableRows)}
                 type="button"
               >
                 {csvImportMutation.isPending
-                  ? "Queueing…"
+                  ? "Starting import…"
+                  : csvImportIsActive
+                    ? "Import in progress…"
                   : `Queue ${importableRows.length} website${importableRows.length === 1 ? "" : "s"}`}
               </button>
             </div>
@@ -635,7 +723,7 @@ async function readCsvFile(
     return {
       fileName: file.name,
       rows: [],
-      error: "CSV files must be 1 MB or smaller.",
+      error: "CSV files must be 10 MB or smaller.",
     };
   }
 

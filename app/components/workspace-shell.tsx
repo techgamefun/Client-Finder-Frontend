@@ -41,9 +41,7 @@ import {
   ApiError,
   createOrganization,
   getAuthSession,
-  getPageSpeedJobSummary,
   getWebsiteRegistryPage,
-  getWebsiteCrawlJobSummary,
   logout,
   selectOrganization,
   type OrganizationOption,
@@ -112,7 +110,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   useQuery({
     queryKey: websiteRegistryPageQueryKey(initialWebsiteRegistryParams),
     queryFn: () => getWebsiteRegistryPage(initialWebsiteRegistryParams),
-    enabled: pathname === "/websites",
+    enabled: pathname === "/websites" && sessionQuery.isSuccess,
     staleTime: 60_000,
     retry: false,
   });
@@ -124,20 +122,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     getThemePreferenceSnapshot,
     (): ThemePreference => "system",
   );
-  const crawlerJobSummaryQuery = useQuery({
-    queryKey: ["crawler", "queue-summary"],
-    queryFn: getWebsiteCrawlJobSummary,
-    enabled: !isPublicPage && sessionQuery.data !== undefined,
-    staleTime: 60_000,
-    retry: false,
-  });
-  const pageSpeedJobSummaryQuery = useQuery({
-    queryKey: ["pagespeed", "queue-summary"],
-    queryFn: getPageSpeedJobSummary,
-    enabled: !isPublicPage && sessionQuery.data !== undefined,
-    staleTime: 60_000,
-    retry: false,
-  });
   const logoutMutation = useMutation({
     mutationFn: logout,
     onSuccess: async () => {
@@ -191,18 +175,14 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       });
     },
   });
-  const runningJobs =
-    (crawlerJobSummaryQuery.data?.running_count ?? 0) +
-    (pageSpeedJobSummaryQuery.data?.running_count ?? 0);
-  const failedJobs =
-    (crawlerJobSummaryQuery.data?.failed_count ?? 0) +
-    (pageSpeedJobSummaryQuery.data?.failed_count ?? 0);
   const sessionIsUnauthorized =
     sessionQuery.error instanceof ApiError && sessionQuery.error.status === 401;
   const activeOrganization = sessionQuery.data?.organizations.find(
     (organization) => organization.id === sessionQuery.data.organization_id,
   );
   const isPersonalWorkspace = activeOrganization?.is_personal ?? false;
+  const isPlatformAdmin =
+    sessionQuery.data?.user.is_platform_admin ?? false;
   const settingsSearchParams = new URLSearchParams(search);
   const settingsRequestedByUrl =
     settingsSearchParams.get("openSettings") === "1";
@@ -312,7 +292,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       !sessionQuery.isFetching
     ) {
       router.replace(
-        activeOrganization?.is_personal
+        sessionQuery.data.user.is_platform_admin
+          ? "/admin"
+          : activeOrganization?.is_personal
           ? "/overview"
           : sessionQuery.data.user.role === "admin"
             ? "/organization/dashboard"
@@ -326,6 +308,25 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
     sessionQuery.data,
     sessionQuery.isFetching,
     activeOrganization?.is_personal,
+  ]);
+
+  useEffect(() => {
+    if (!sessionQuery.data || sessionQuery.isFetching) return;
+    if (pathname === "/admin" && !isPlatformAdmin) {
+      router.replace("/overview");
+      return;
+    }
+    if (
+      ["/jobs", "/crawler/queue", "/pagespeed-queue"].includes(pathname)
+    ) {
+      router.replace(isPlatformAdmin ? "/admin?view=jobs" : "/overview");
+    }
+  }, [
+    isPlatformAdmin,
+    pathname,
+    router,
+    sessionQuery.data,
+    sessionQuery.isFetching,
   ]);
 
   useEffect(() => {
@@ -460,7 +461,9 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
             aria-label="ProspectLoop home"
             className="brand"
             href={
-              isPersonalWorkspace
+              isPlatformAdmin
+                ? "/admin"
+                : isPersonalWorkspace
                 ? "/overview"
                 : sessionQuery.data.user.role === "admin"
                   ? "/organization/dashboard"
@@ -512,12 +515,11 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
         >
           <Suspense fallback={<div className="sidebar-nav-loading" />}>
             <WorkspaceNavigation
-              failedJobs={failedJobs}
               key={pathname}
               location={currentLocation}
               onNavigate={() => setMobileMenuOpen(false)}
-              runningJobs={runningJobs}
               isPersonalWorkspace={isPersonalWorkspace}
+              isPlatformAdmin={isPlatformAdmin}
               role={sessionQuery.data.user.role}
             />
           </Suspense>
@@ -572,6 +574,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
       </main>
       <CommandPalette
         isPersonalWorkspace={isPersonalWorkspace}
+        isPlatformAdmin={isPlatformAdmin}
         onClose={() => setCommandPaletteOpen(false)}
         open={commandPaletteOpen}
         role={sessionQuery.data.user.role}
@@ -698,7 +701,7 @@ function getWorkspaceBreadcrumbs(location: string): WorkspaceBreadcrumb[] {
     ];
   }
   if (pathname === "/admin") {
-    return [{ label: "Organization dashboard" }];
+    return [{ label: "Platform admin" }];
   }
   if (pathname === "/organization") {
     return [{ label: "Organization" }];
@@ -843,6 +846,7 @@ interface CommandEntry {
 
 function CommandPalette({
   isPersonalWorkspace,
+  isPlatformAdmin,
   onClose,
   open,
   role,
@@ -851,6 +855,7 @@ function CommandPalette({
   onClose: () => void;
   open: boolean;
   role: NavigationRole;
+  isPlatformAdmin: boolean;
 }) {
   const router = useRouter();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -872,6 +877,7 @@ function CommandPalette({
   const entries = getVisibleNavigationSections(
     role,
     isPersonalWorkspace,
+    isPlatformAdmin,
   ).flatMap((section) =>
     section.items.flatMap((item) =>
       (item.children ?? [item])
@@ -1013,25 +1019,23 @@ function CommandPaletteButton({
 }
 
 function WorkspaceNavigation({
-  failedJobs,
   location,
   onNavigate,
-  runningJobs,
   role,
   isPersonalWorkspace,
+  isPlatformAdmin,
 }: {
-  failedJobs: number;
   location: string;
   onNavigate: () => void;
-  runningJobs: number;
   role: NavigationRole;
   isPersonalWorkspace: boolean;
+  isPlatformAdmin: boolean;
 }) {
   const pathname = location;
-  const badgeCounts = { jobs: failedJobs };
   const visibleSections = getVisibleNavigationSections(
     role,
     isPersonalWorkspace,
+    isPlatformAdmin,
   );
   const primarySections = visibleSections.filter((section) => !section.bottom);
   const bottomSections = visibleSections.filter((section) => section.bottom);
@@ -1047,14 +1051,10 @@ function WorkspaceNavigation({
             <ul className="nav-section-items">
               {section.items.map((item) => (
                 <NavigationEntry
-                  badgeCount={
-                    item.badgeKey ? badgeCounts[item.badgeKey] : undefined
-                  }
                   item={item}
                   key={item.id}
                   onNavigate={onNavigate}
                   pathname={pathname}
-                  runningJobs={item.badgeKey === "jobs" ? runningJobs : 0}
                 />
               ))}
             </ul>
@@ -1065,14 +1065,10 @@ function WorkspaceNavigation({
         <ul className="nav-bottom" key={section.id}>
           {section.items.map((item) => (
             <NavigationEntry
-              badgeCount={
-                item.badgeKey ? badgeCounts[item.badgeKey] : undefined
-              }
               item={item}
               key={item.id}
               onNavigate={onNavigate}
               pathname={pathname}
-              runningJobs={item.badgeKey === "jobs" ? runningJobs : 0}
             />
           ))}
         </ul>
@@ -1084,12 +1080,14 @@ function WorkspaceNavigation({
 function filterNavigationItem(
   item: NavigationItem,
   role: NavigationRole,
+  isPlatformAdmin: boolean,
 ): NavigationItem | null {
   if (item.role && item.role !== role) return null;
+  if (item.platformAdminOnly && !isPlatformAdmin) return null;
   if (!item.children) return item;
 
   const children = item.children
-    .map((child) => filterNavigationItem(child, role))
+    .map((child) => filterNavigationItem(child, role, isPlatformAdmin))
     .filter((child): child is NavigationItem => child !== null);
   return children.length > 0 ? { ...item, children } : null;
 }
@@ -1097,11 +1095,13 @@ function filterNavigationItem(
 function getVisibleNavigationSections(
   role: NavigationRole,
   isPersonalWorkspace: boolean,
+  isPlatformAdmin: boolean,
 ) {
   return navigationSections
     .filter(
       (section) =>
-        !isPersonalWorkspace || section.id !== "administration",
+        (!isPersonalWorkspace || section.id !== "administration") &&
+        (section.id !== "platform" || isPlatformAdmin),
     )
     .map((section) => ({
       ...section,
@@ -1114,7 +1114,7 @@ function getVisibleNavigationSections(
           ) {
             return item;
           }
-          return filterNavigationItem(item, role);
+          return filterNavigationItem(item, role, isPlatformAdmin);
         })
         .filter((item): item is NavigationItem => item !== null),
     }))
@@ -1126,13 +1126,13 @@ function NavigationEntry({
   item,
   onNavigate,
   pathname,
-  runningJobs,
+  runningJobs = 0,
 }: {
   badgeCount?: number;
   item: NavigationItem;
   onNavigate: () => void;
   pathname: string;
-  runningJobs: number;
+  runningJobs?: number;
 }) {
   const Icon = item.icon;
   if (item.children?.length) {

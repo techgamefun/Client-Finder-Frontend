@@ -613,7 +613,6 @@ function PageSpeedSection({
           {isCrawled
             ? "No completed PageSpeed scans are available yet."
             : "PageSpeed scans are queued after the first successful crawl."}{" "}
-          <Link href="/jobs?tab=pagespeed">View the PageSpeed queue</Link>
         </p>
       )}
     </section>

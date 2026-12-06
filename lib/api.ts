@@ -519,6 +519,22 @@ export interface WebsiteCrawlBatchResponse {
   excluded: WebsiteCrawlBatchExcludedResponse[];
 }
 
+export interface WebsiteCrawlBatchImport {
+  id: string;
+  status: "queued" | "processing" | "completed" | "failed";
+  total_urls: number;
+  unique_url_count: number;
+  processed_url_count: number;
+  duplicate_count: number;
+  queued_count: number;
+  excluded_count: number;
+  excluded_details: WebsiteCrawlBatchExcludedResponse[];
+  error: string | null;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+}
+
 export interface WebsiteCrawlJobHistory {
   id: string;
   status: "queued" | "running" | "succeeded" | "failed" | "manual";
@@ -785,7 +801,13 @@ export function websiteRegistryPageQueryKey(
 
 export interface WebsiteRegistryPage {
   items: WebsiteRecord[];
-  total_count: number;
+  total_count: number | null;
+  has_more: boolean;
+  indexed_count: number;
+  website_count: number;
+}
+
+export interface WebsiteRegistryStats {
   indexed_count: number;
   website_count: number;
 }
@@ -1124,6 +1146,7 @@ export interface AuthSession {
     first_name: string | null;
     last_name: string | null;
     role: "admin" | "user";
+    is_platform_admin: boolean;
     is_active: boolean;
     created_at: string;
     profile_photo_url: string | null;
@@ -1161,6 +1184,110 @@ export interface OrganizationInvitation {
   expires_at: string;
   invitation_url?: string;
   created_at?: string;
+}
+
+export interface PlatformAdminSummary {
+  organization_count: number;
+  user_count: number;
+  active_user_count: number;
+  website_assignment_count: number;
+  unique_website_count: number;
+  job_count: number;
+  job_status_counts: Record<string, number>;
+}
+
+export interface PlatformAdminOrganization {
+  id: string;
+  name: string;
+  is_personal: boolean;
+  created_at: string;
+  user_count: number;
+  website_count: number;
+}
+
+export interface PlatformAdminUser {
+  id: string;
+  email: string;
+  first_name: string | null;
+  last_name: string | null;
+  role: "admin" | "user";
+  is_active: boolean;
+  is_platform_admin: boolean;
+  created_at: string;
+  organization_id: string;
+  organization_name: string;
+}
+
+export interface PlatformAdminJob {
+  id: string;
+  job_type: string;
+  organization_id: string;
+  organization_name: string;
+  status: string;
+  target: string | null;
+  error: string | null;
+  created_at: string;
+  updated_at: string | null;
+  started_at: string | null;
+  completed_at: string | null;
+}
+
+export interface PlatformAdminPage<T> {
+  items: T[];
+  total_count: number;
+  page: number;
+  page_size: number;
+  status_counts: Record<string, number>;
+}
+
+function platformAdminPageQuery(
+  page: number,
+  pageSize: number,
+  search: string,
+  status?: string,
+): string {
+  const params = new URLSearchParams({
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  if (search.trim()) params.set("search", search.trim());
+  if (status) params.set("status", status);
+  return params.toString();
+}
+
+export function getPlatformAdminSummary(): Promise<PlatformAdminSummary> {
+  return request<PlatformAdminSummary>("/platform-admin/summary");
+}
+
+export function getPlatformAdminOrganizations(
+  page: number,
+  pageSize: number,
+  search: string,
+): Promise<PlatformAdminPage<PlatformAdminOrganization>> {
+  return request<PlatformAdminPage<PlatformAdminOrganization>>(
+    `/platform-admin/organizations?${platformAdminPageQuery(page, pageSize, search)}`,
+  );
+}
+
+export function getPlatformAdminUsers(
+  page: number,
+  pageSize: number,
+  search: string,
+): Promise<PlatformAdminPage<PlatformAdminUser>> {
+  return request<PlatformAdminPage<PlatformAdminUser>>(
+    `/platform-admin/users?${platformAdminPageQuery(page, pageSize, search)}`,
+  );
+}
+
+export function getPlatformAdminJobs(
+  page: number,
+  pageSize: number,
+  search: string,
+  status?: string,
+): Promise<PlatformAdminPage<PlatformAdminJob>> {
+  return request<PlatformAdminPage<PlatformAdminJob>>(
+    `/platform-admin/jobs?${platformAdminPageQuery(page, pageSize, search, status)}`,
+  );
 }
 
 export interface OrganizationInvitationPreview {
@@ -2569,7 +2696,7 @@ export function retryWebsiteHypeStatJobs(
 export function crawlWebsite(
   input: WebsiteCrawlInput,
 ): Promise<WebsiteCrawlJobResponse> {
-  return request<WebsiteCrawlJobResponse>("/crawler/crawl", {
+  return request<WebsiteCrawlJobResponse>("/websites/add-website", {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -2578,10 +2705,27 @@ export function crawlWebsite(
 export function crawlWebsites(
   input: WebsiteCrawlBatchInput,
 ): Promise<WebsiteCrawlBatchResponse> {
-  return request<WebsiteCrawlBatchResponse>("/crawler/crawl/batch", {
+  return request<WebsiteCrawlBatchResponse>("/websites/add-websites", {
     method: "POST",
     body: JSON.stringify(input),
   });
+}
+
+export function startWebsiteCrawlImport(
+  input: WebsiteCrawlBatchInput,
+): Promise<WebsiteCrawlBatchImport> {
+  return request<WebsiteCrawlBatchImport>("/websites/add-websites/imports", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function getWebsiteCrawlImport(
+  importId: string,
+): Promise<WebsiteCrawlBatchImport> {
+  return request<WebsiteCrawlBatchImport>(
+    `/websites/add-websites/imports/${importId}`,
+  );
 }
 
 export function getWebsiteCrawlJob(
@@ -2685,9 +2829,14 @@ export function getWebsiteRegistryPage(
       searchParams.set(key, String(value));
     }
   }
+  searchParams.set("include_counts", "false");
   return request<WebsiteRegistryPage>(
     `/websites/registry-page?${searchParams.toString()}`,
   );
+}
+
+export function getWebsiteRegistryStats(): Promise<WebsiteRegistryStats> {
+  return request<WebsiteRegistryStats>("/websites/registry-stats");
 }
 
 export function getWebsiteRegistryFacets(): Promise<WebsiteRegistryFacets> {

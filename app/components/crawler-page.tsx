@@ -13,11 +13,14 @@ import {
 import {
   crawlWebsite,
   crawlWebsites,
+  getWebsiteCrawlImport,
   getWebsiteGroups,
+  startWebsiteCrawlImport,
 } from "@/lib/api";
 import { useToast } from "./toast-provider";
 
-const MAX_WEBSITES_PER_BATCH = 100;
+const MAX_WEBSITES_PER_IMPORT = 10000;
+const SYNCHRONOUS_BATCH_LIMIT = 100;
 const CREATE_GROUP_OPTION = "__create_new_group__";
 
 export function CrawlWebsiteDialog({
@@ -32,9 +35,12 @@ export function CrawlWebsiteDialog({
   const [websiteUrls, setWebsiteUrls] = useState("");
   const [groupChoice, setGroupChoice] = useState("");
   const [newGroupName, setNewGroupName] = useState("");
+  const [batchImportId, setBatchImportId] = useState<string | null>(null);
   const [websiteInputError, setWebsiteInputError] = useState<string | null>(
     null,
   );
+  const completedImportIdRef = useRef<string | null>(null);
+  const lastRefreshedImportProgressRef = useRef(0);
   const websiteGroupsQuery = useQuery({
     queryKey: ["websites", "groups"],
     queryFn: getWebsiteGroups,
@@ -82,7 +88,71 @@ export function CrawlWebsiteDialog({
       onClose();
     },
   });
-  const isCrawlPending = crawlMutation.isPending || batchMutation.isPending;
+  const importMutation = useMutation({
+    mutationFn: startWebsiteCrawlImport,
+    onSuccess: (importJob) => {
+      setBatchImportId(importJob.id);
+      completedImportIdRef.current = null;
+      lastRefreshedImportProgressRef.current = 0;
+      showToast({
+        type: "success",
+        title: "Website import started",
+        message: `${importJob.total_urls} URLs are being added in the background.`,
+      });
+    },
+  });
+  const importStatusQuery = useQuery({
+    queryKey: ["website-crawl-import", batchImportId],
+    queryFn: () => getWebsiteCrawlImport(batchImportId!),
+    enabled: batchImportId !== null,
+    retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.status === "queued" ||
+      query.state.data?.status === "processing"
+        ? 1_000
+        : false,
+  });
+  const importStatus = importStatusQuery.data;
+  useEffect(() => {
+    if (!importStatus) return;
+
+    let refreshWebsiteList = false;
+    if (
+      importStatus.processed_url_count -
+        lastRefreshedImportProgressRef.current >=
+      500
+    ) {
+      lastRefreshedImportProgressRef.current =
+        importStatus.processed_url_count;
+      refreshWebsiteList = true;
+    }
+
+    if (
+      importStatus.status === "completed" &&
+      completedImportIdRef.current !== importStatus.id
+    ) {
+      completedImportIdRef.current = importStatus.id;
+      refreshWebsiteList = true;
+      showToast({
+        type: importStatus.excluded_count > 0 ? "warning" : "success",
+        title:
+          importStatus.excluded_count > 0
+            ? "Website import completed with exclusions"
+            : "Website import completed",
+        message: `${importStatus.queued_count} queued; ${importStatus.excluded_count} excluded; ${importStatus.duplicate_count} duplicates skipped.`,
+      });
+    }
+
+    if (refreshWebsiteList) onWebsiteQueued?.();
+  }, [importStatus, onWebsiteQueued, showToast]);
+  const importIsActive =
+    importStatus?.status === "queued" ||
+    importStatus?.status === "processing";
+  const isCrawlPending =
+    crawlMutation.isPending ||
+    batchMutation.isPending ||
+    importMutation.isPending ||
+    importIsActive;
   const enteredWebsiteCount = websiteUrls
     .split(/\r?\n/)
     .filter((websiteUrl) => websiteUrl.trim().length > 0).length;
@@ -91,6 +161,10 @@ export function CrawlWebsiteDialog({
     event.preventDefault();
     crawlMutation.reset();
     batchMutation.reset();
+    importMutation.reset();
+    setBatchImportId(null);
+    completedImportIdRef.current = null;
+    lastRefreshedImportProgressRef.current = 0;
     const parsed = parseWebsiteList(websiteUrls);
     setWebsiteInputError(parsed.error);
     if (parsed.error) return;
@@ -105,8 +179,13 @@ export function CrawlWebsiteDialog({
         website_url: parsed.urls[0],
         ...groupAssignment,
       });
-    } else {
+    } else if (parsed.urls.length <= SYNCHRONOUS_BATCH_LIMIT) {
       batchMutation.mutate({
+        website_urls: parsed.urls,
+        ...groupAssignment,
+      });
+    } else {
+      importMutation.mutate({
         website_urls: parsed.urls,
         ...groupAssignment,
       });
@@ -151,19 +230,24 @@ export function CrawlWebsiteDialog({
             <label htmlFor="website-urls">URLs</label>
             <textarea
               aria-describedby="crawl-dialog-url-hint"
+              disabled={isCrawlPending}
               id="website-urls"
               onChange={(event) => {
                 setWebsiteUrls(event.target.value);
                 setWebsiteInputError(null);
+                setBatchImportId(null);
+                completedImportIdRef.current = null;
               }}
               placeholder={"example.com\nhttps://another-example.com"}
               required
               rows={5}
               value={websiteUrls}
             />
-            <span id="crawl-dialog-url-hint">
-              One URL per line · Up to {MAX_WEBSITES_PER_BATCH} · HTTPS by
-              default
+            <span aria-live="polite" id="crawl-dialog-url-hint">
+              {enteredWebsiteCount}{" "}
+              {enteredWebsiteCount === 1 ? "website" : "websites"} entered ·
+              One URL per line · Up to {MAX_WEBSITES_PER_IMPORT} · HTTPS by
+              default · Large imports run in the background
             </span>
           </div>
           <div className="crawl-dialog-group-field">
@@ -226,7 +310,7 @@ export function CrawlWebsiteDialog({
             </Link>
             <button
               className="button button-primary"
-              disabled={isCrawlPending}
+              disabled={isCrawlPending || batchImportId !== null}
               type="submit"
             >
               {isCrawlPending
@@ -247,7 +331,11 @@ export function CrawlWebsiteDialog({
 
         {isCrawlPending && (
           <div className="alert" role="status">
-            {batchMutation.isPending
+            {importIsActive
+              ? "Importing websites in the background…"
+              : importMutation.isPending
+                ? `Starting import for ${enteredWebsiteCount} websites…`
+                : batchMutation.isPending
               ? `Adding ${enteredWebsiteCount} websites to the queue…`
               : "Adding website to the queue…"}
           </div>
@@ -262,6 +350,63 @@ export function CrawlWebsiteDialog({
         {batchMutation.isError && (
           <div className="alert alert-error" role="alert">
             Could not queue websites: {batchMutation.error.message}
+          </div>
+        )}
+
+        {importMutation.isError && (
+          <div className="alert alert-error" role="alert">
+            Could not start website import: {importMutation.error.message}
+          </div>
+        )}
+
+        {batchImportId && importStatusQuery.isLoading && (
+          <div className="alert" role="status">
+            Loading website import progress…
+          </div>
+        )}
+
+        {importStatusQuery.isError && (
+          <div className="alert alert-error" role="alert">
+            Could not load website import progress:{" "}
+            {importStatusQuery.error.message}
+          </div>
+        )}
+
+        {importStatus && (
+          <div
+            aria-live="polite"
+            className={
+              importStatus.status === "failed"
+                ? "alert alert-error"
+                : "alert"
+            }
+            role="status"
+          >
+            <p>
+              Import {importStatus.status}: {importStatus.processed_url_count} /{" "}
+              {importStatus.unique_url_count} unique URLs processed (
+              {importStatus.total_urls} submitted)
+            </p>
+            <progress
+              aria-label="Website import progress"
+              max={importStatus.unique_url_count}
+              value={importStatus.processed_url_count}
+            />
+            <p>
+              {importStatus.queued_count} queued ·{" "}
+              {importStatus.excluded_count} excluded ·{" "}
+              {importStatus.duplicate_count} duplicates skipped
+            </p>
+            {importStatus.error && <p>{importStatus.error}</p>}
+            {importStatus.excluded_details.length > 0 && (
+              <ul>
+                {importStatus.excluded_details.map((item) => (
+                  <li key={`${item.website_url}-${item.reason}`}>
+                    {item.website_url}: {item.reason}
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         )}
 
@@ -304,10 +449,10 @@ function parseWebsiteList(value: string): {
   if (entries.length === 0) {
     return { urls: [], error: "Enter at least one website URL." };
   }
-  if (entries.length > MAX_WEBSITES_PER_BATCH) {
+  if (entries.length > MAX_WEBSITES_PER_IMPORT) {
     return {
       urls: [],
-      error: `Add no more than ${MAX_WEBSITES_PER_BATCH} websites at a time.`,
+      error: `Add no more than ${MAX_WEBSITES_PER_IMPORT} websites at a time.`,
     };
   }
 
@@ -340,10 +485,7 @@ function parseWebsiteList(value: string): {
 
     const domain = parsedUrl.hostname.toLowerCase().replace(/^www\./, "");
     if (seenDomains.has(domain)) {
-      return {
-        urls: [],
-        error: `Line ${entry.line}: ${domain} is listed more than once.`,
-      };
+      continue;
     }
     seenDomains.add(domain);
     urls.push(parsedUrl.toString());

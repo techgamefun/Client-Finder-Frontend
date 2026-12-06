@@ -1,18 +1,5 @@
-import { JobsPage } from "@/app/components/jobs-page";
+import { redirect } from "next/navigation";
 
-type JobsRouteProps = {
-  searchParams: Promise<{ tab?: string | string[] }>;
-};
-
-export default async function JobsRoute({ searchParams }: JobsRouteProps) {
-  const { tab } = await searchParams;
-  const kind =
-    tab === "pagespeed"
-      ? "pagespeed"
-      : tab === "keywords"
-        ? "keywords"
-        : tab === "hypestat"
-          ? "hypestat"
-        : "crawler";
-  return <JobsPage kind={kind} />;
+export default function JobsRoute() {
+  redirect("/admin?view=jobs");
 }

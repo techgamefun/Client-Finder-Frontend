@@ -4,9 +4,10 @@ import {
   QueryClient,
   QueryClientProvider,
   useQueryClient,
+  useQuery,
 } from "@tanstack/react-query";
 import { useEffect, useState, type ReactNode } from "react";
-import { getQueueEventsWebSocketUrl } from "@/lib/api";
+import { getAuthSession, getQueueEventsWebSocketUrl } from "@/lib/api";
 import { ToastProvider } from "./components/toast-provider";
 
 type QueueJobEvent = {
@@ -43,8 +44,16 @@ export function Providers({ children }: { children: ReactNode }) {
 
 function QueueEventsListener() {
   const queryClient = useQueryClient();
+  const sessionQuery = useQuery({
+    queryKey: ["auth-session"],
+    queryFn: getAuthSession,
+    retry: false,
+  });
+  const isPlatformAdmin =
+    sessionQuery.data?.user.is_platform_admin ?? false;
 
   useEffect(() => {
+    if (!isPlatformAdmin) return;
     let socket: WebSocket | null = null;
     let heartbeat: ReturnType<typeof setInterval> | undefined;
     let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
@@ -138,7 +147,7 @@ function QueueEventsListener() {
       if (reconnectTimer !== undefined) clearTimeout(reconnectTimer);
       socket?.close();
     };
-  }, [queryClient]);
+  }, [isPlatformAdmin, queryClient]);
 
   return null;
 }
