@@ -10,6 +10,7 @@ import {
   Building2,
   ChevronDown,
   ChevronRight,
+  CircleAlert,
   Compass,
   Globe,
   LoaderCircle,
@@ -21,6 +22,7 @@ import {
   PanelLeft,
   PanelLeftClose,
   Plus,
+  RefreshCw,
   Search,
   Settings,
   Sun,
@@ -404,30 +406,48 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   if (!sessionQuery.data) {
     if (sessionIsUnauthorized) return null;
     return (
-      <main className="main-content">
-        <div
-          className={
-            pathname === "/websites"
-              ? "content-wrap is-websites-page"
-              : "content-wrap"
-          }
-        >
-          <div className="query-error" role="alert">
-            <strong>Could not verify your session.</strong>
-            <span>
-              {sessionQuery.error instanceof Error
-                ? sessionQuery.error.message
-                : "The API could not be reached."}
+      <main
+        aria-labelledby="workspace-session-error-title"
+        className="workspace-session-error"
+      >
+        <section className="workspace-session-error-content" role="alert">
+          <CircleAlert
+            aria-hidden="true"
+            className="workspace-session-error-icon"
+            size={20}
+            strokeWidth={1.8}
+          />
+          <h1 id="workspace-session-error-title">
+            We couldn’t verify your session
+          </h1>
+          <p className="workspace-session-error-description">
+            Something went wrong while checking your sign-in. Please try again.
+          </p>
+          <p className="workspace-session-error-detail">
+            {sessionQuery.error instanceof Error
+              ? sessionQuery.error.message
+              : "The API could not be reached."}
+          </p>
+          <button
+            className="button button-secondary workspace-session-error-retry"
+            disabled={sessionQuery.isFetching}
+            onClick={() => void sessionQuery.refetch()}
+            type="button"
+          >
+            {sessionQuery.isFetching ? (
+              <LoaderCircle
+                aria-hidden="true"
+                className="workspace-session-error-spinner"
+                size={16}
+              />
+            ) : (
+              <RefreshCw aria-hidden="true" size={16} />
+            )}
+            <span aria-live="polite">
+              {sessionQuery.isFetching ? "Checking…" : "Try Again"}
             </span>
-            <button
-              className="button button-secondary"
-              onClick={() => void sessionQuery.refetch()}
-              type="button"
-            >
-              Try again
-            </button>
-          </div>
-        </div>
+          </button>
+        </section>
       </main>
     );
   }
@@ -563,7 +583,7 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           isPersonalWorkspace={isPersonalWorkspace}
         />
         <div
-          className={`content-wrap${pathname === "/templates" ? " is-templates-page" : pathname === "/websites" ? " is-websites-page" : ""}`}
+          className={`content-wrap${pathname === "/templates" ? " is-templates-page" : pathname === "/templates/create" || /^\/templates\/[^/]+\/edit$/.test(pathname) ? " is-template-editor-page" : pathname === "/websites" ? " is-websites-page" : ""}`}
         >
           {children}
           <footer className="page-footer">
@@ -830,6 +850,8 @@ const workspaceRoutes = new Set([
 function isKnownWorkspaceRoute(pathname: string) {
   return (
     workspaceRoutes.has(pathname) ||
+    pathname === "/templates/create" ||
+    /^\/templates\/[^/]+\/edit$/.test(pathname) ||
     /^\/organization\/members\/[^/]+$/.test(pathname) ||
     /^\/websites\/[^/]+$/.test(pathname)
   );
@@ -1871,6 +1893,9 @@ function getPageLoadingLabel(pathname: string) {
   if (pathname === "/settings") return "settings";
   if (pathname === "/campaigns") return "campaigns";
   if (pathname === "/gmail") return "Gmail";
+  if (pathname === "/templates/create" || /^\/templates\/[^/]+\/edit$/.test(pathname)) {
+    return "template editor";
+  }
   if (pathname === "/discovery") return "discovery";
   if (pathname === "/excluded-domains") return "excluded domains";
   if (pathname === "/templates") return "email templates";
@@ -1895,6 +1920,9 @@ function getPageLoadingVariant(pathname: string): PageLoadingVariant {
     return "settings";
   }
   if (pathname === "/organization/members") return "members";
+  if (pathname === "/templates/create" || /^\/templates\/[^/]+\/edit$/.test(pathname)) {
+    return "simple";
+  }
   if (/^\/organization\/members\/[^/]+$/.test(pathname)) return "activity";
   if (/^\/websites\/[^/]+$/.test(pathname)) {
     return "detail";

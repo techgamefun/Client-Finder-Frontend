@@ -680,7 +680,7 @@ export function EmailCampaignsPage() {
               )}
               {templates.length === 0 && templatesQuery.isSuccess && (
                 <span className="campaign-field-hint">
-                  <Link href="/templates">Create an email template</Link>{" "}
+                  <Link href="/templates/create">Create an email template</Link>{" "}
                   before setting up a campaign.
                 </span>
               )}

@@ -1,5 +1,6 @@
 export type PageLoadingVariant =
   | "activity"
+  | "simple"
   | "dashboard"
   | "detail"
   | "generic"
@@ -172,6 +173,19 @@ export function PageLoading({
   label: string;
   variant?: PageLoadingVariant;
 }) {
+  if (variant === "simple") {
+    return (
+      <section
+        aria-busy="true"
+        aria-label={label}
+        className="simple-page-loading"
+        role="status"
+      >
+        <span aria-hidden="true" className="simple-page-loading-spinner" />
+        <span>{label}</span>
+      </section>
+    );
+  }
   if (variant === "dashboard") return <DashboardLoading label={label} />;
   if (variant === "overview") {
     return <DashboardLoading adminDashboard={false} label={label} />;
