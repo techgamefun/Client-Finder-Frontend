@@ -1552,6 +1552,13 @@ export interface EmailTemplate {
   updated_at: string;
 }
 
+export interface EmailTemplatePageResponse {
+  items: EmailTemplate[];
+  total_count: number;
+  limit: number;
+  offset: number;
+}
+
 export interface EmailTemplateVariableMetadata {
   path: string;
   placeholder: string;
@@ -2121,6 +2128,29 @@ export function getEmailTemplates(
 ): Promise<EmailTemplate[]> {
   return request<EmailTemplate[]>(
     `/orgs/${encodeURIComponent(orgId)}/templates`,
+  );
+}
+
+export function getEmailTemplatePage(
+  orgId: string,
+  params: { search: string; limit: number; offset: number },
+): Promise<EmailTemplatePageResponse> {
+  const search = new URLSearchParams({
+    search: params.search,
+    limit: String(params.limit),
+    offset: String(params.offset),
+  });
+  return request<EmailTemplatePageResponse>(
+    `/orgs/${encodeURIComponent(orgId)}/templates/page?${search.toString()}`,
+  );
+}
+
+export function getEmailTemplate(
+  orgId: string,
+  templateId: string,
+): Promise<EmailTemplate> {
+  return request<EmailTemplate>(
+    `/orgs/${encodeURIComponent(orgId)}/templates/${encodeURIComponent(templateId)}`,
   );
 }
 

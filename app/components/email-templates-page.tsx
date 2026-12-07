@@ -15,6 +15,8 @@ import {
   Bold,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
   Eye,
   GripVertical,
@@ -33,14 +35,16 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import {
+  ApiError,
   createEmailTemplate,
   deleteEmailTemplate,
   getAssignedGmailAccounts,
   getApplicationSettings,
   getGroqModels,
   getAuthSession,
+  getEmailTemplate,
+  getEmailTemplatePage,
   getEmailTemplateVariables,
-  getEmailTemplates,
   generateEmailTemplateDraft,
   getWebsiteContacts,
   getWebsites,
@@ -49,6 +53,7 @@ import {
   updateEmailTemplate,
   type EmailTemplate,
   type EmailTemplateInput,
+  type EmailTemplatePageResponse,
   type GroqCompletionUsage,
   type GroqRequestUsageSnapshot,
 } from "@/lib/api";
@@ -78,6 +83,8 @@ const emptyDraft: EmailTemplateInput = {
   subject: "",
   body_content: "",
 };
+const TEMPLATE_PAGE_SIZE = 10;
+const TEMPLATE_SEARCH_DEBOUNCE_MS = 250;
 
 type TemplateInsertTarget = "subject" | "body_content";
 type EmailDraftProvider = "gemini" | "groq";
@@ -114,6 +121,9 @@ export function EmailTemplatesPage({
   const templatePreviewDialogRef = useRef<HTMLDialogElement>(null);
   const generationPromptRef = useRef<HTMLTextAreaElement>(null);
   const [selectedTemplateId, setSelectedTemplateId] = useState("");
+  const [selectedTemplateSnapshot, setSelectedTemplateSnapshot] =
+    useState<EmailTemplate | null>(null);
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(
     null,
@@ -163,10 +173,21 @@ export function EmailTemplatesPage({
     subject: string;
     body_content: string;
   } | null>(null);
+  const [sendOptionsOpen, setSendOptionsOpen] = useState(false);
   const [sendConfirmationOpen, setSendConfirmationOpen] = useState(false);
-  const [deleteConfirmationOpen, setDeleteConfirmationOpen] = useState(false);
+  const [templateSelection, setTemplateSelection] = useState<{
+    organizationId: string;
+    ids: string[];
+  }>({ organizationId: "", ids: [] });
+  const [deleteDialogTemplateIds, setDeleteDialogTemplateIds] = useState<
+    string[] | null
+  >(null);
+  const [deleteDialogError, setDeleteDialogError] = useState<string | null>(null);
   const [sendResult, setSendResult] = useState<string | null>(null);
   const [createPermissionNotice, setCreatePermissionNotice] = useState(false);
+  const [templateSearchInput, setTemplateSearchInput] = useState("");
+  const [templateSearch, setTemplateSearch] = useState("");
+  const [templatePage, setTemplatePage] = useState(0);
   const routeInitializedRef = useRef(false);
 
   const sessionQuery = useQuery({
@@ -177,10 +198,43 @@ export function EmailTemplatesPage({
   const organizationId = sessionQuery.data?.organization_id ?? "";
   const isAdmin = sessionQuery.data?.user.role === "admin";
 
+  useEffect(() => {
+    const timer = window.setTimeout(
+      () => setTemplateSearch(templateSearchInput.trim()),
+      TEMPLATE_SEARCH_DEBOUNCE_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [templateSearchInput]);
+
   const templatesQuery = useQuery({
-    queryKey: ["email-templates", organizationId],
-    queryFn: () => getEmailTemplates(organizationId),
-    enabled: Boolean(organizationId),
+    queryKey: [
+      "email-templates",
+      organizationId,
+      "page",
+      templateSearch,
+      templatePage,
+      TEMPLATE_PAGE_SIZE,
+    ],
+    queryFn: () =>
+      getEmailTemplatePage(organizationId, {
+        search: templateSearch,
+        limit: TEMPLATE_PAGE_SIZE,
+        offset: templatePage * TEMPLATE_PAGE_SIZE,
+      }),
+    enabled: Boolean(organizationId && !routeMode),
+    retry: false,
+  });
+  const routeTemplateQuery = useQuery({
+    queryKey: ["email-template", organizationId, routeTemplateId],
+    queryFn: () => {
+      if (!routeTemplateId) {
+        throw new Error("Select a template to edit.");
+      }
+      return getEmailTemplate(organizationId, routeTemplateId);
+    },
+    enabled: Boolean(
+      organizationId && routeMode === "edit" && routeTemplateId,
+    ),
     retry: false,
   });
   const variablesQuery = useQuery({
@@ -314,18 +368,48 @@ export function EmailTemplatesPage({
       ? draftSettingsQuery.data?.groq_configured === true
       : draftSettingsQuery.data?.gemini_configured === true;
 
-  const templates = templatesQuery.data ?? [];
+  const templates = templatesQuery.data?.items ?? [];
+  const totalTemplateCount = templatesQuery.data?.total_count ?? 0;
+  const totalTemplatePages = Math.max(
+    1,
+    Math.ceil(totalTemplateCount / TEMPLATE_PAGE_SIZE),
+  );
+  const selectedTemplateIds =
+    templateSelection.organizationId === organizationId
+      ? templateSelection.ids
+      : [];
+  const currentPageSelectedCount = templates.filter((template) =>
+    selectedTemplateIds.includes(template.id),
+  ).length;
+  const allCurrentPageSelected =
+    templates.length > 0 && currentPageSelectedCount === templates.length;
+  function updateSelectedTemplateIds(
+    next: string[] | ((current: string[]) => string[]),
+  ) {
+    setTemplateSelection((current) => {
+      const currentIds =
+        current.organizationId === organizationId ? current.ids : [];
+      return {
+        organizationId,
+        ids: typeof next === "function" ? next(currentIds) : next,
+      };
+    });
+  }
+
   const activeTemplate =
     editorOpen && !editingTemplateId
       ? null
       : templates.find((template) => template.id === selectedTemplateId) ??
+        selectedTemplateSnapshot ??
         templates[0] ??
         null;
+  function preserveActiveTemplate() {
+    if (!activeTemplate) return;
+    setSelectedTemplateId(activeTemplate.id);
+    setSelectedTemplateSnapshot(activeTemplate);
+  }
   const websites = websitesQuery.data ?? [];
   const activeWebsiteId = websiteId;
-  const activeWebsite = websites.find(
-    (website) => website.id === activeWebsiteId,
-  );
   const contactsQuery = useQuery({
     queryKey: ["website-contacts", activeWebsiteId],
     queryFn: () => getWebsiteContacts(activeWebsiteId),
@@ -352,11 +436,26 @@ export function EmailTemplatesPage({
       templateId
         ? updateEmailTemplate(organizationId, templateId, input)
         : createEmailTemplate(organizationId, input),
-    onSuccess: async (template, variables) => {
-      await queryClient.invalidateQueries({
+    onSuccess: (template, variables) => {
+      queryClient.setQueryData(
+        ["email-template", organizationId, template.id],
+        template,
+      );
+      queryClient.setQueryData<EmailTemplate[]>(
+        ["email-templates", organizationId],
+        (current) => {
+          if (!current) return [template];
+          const exists = current.some((item) => item.id === template.id);
+          return exists
+            ? current.map((item) => (item.id === template.id ? template : item))
+            : [...current, template];
+        },
+      );
+      void queryClient.invalidateQueries({
         queryKey: ["email-templates", organizationId],
       });
       setSelectedTemplateId(template.id);
+      setSelectedTemplateSnapshot(template);
       if (routeMode) {
         setEditingTemplateId(template.id);
         setInitialDraftSnapshot(variables.input);
@@ -389,10 +488,12 @@ export function EmailTemplatesPage({
       console.error("Could not save the email template.", error);
     },
   });
+  const saveTemplateMutation = saveMutation.mutate;
+  const saveMutationPending = saveMutation.isPending;
   const resetSaveMutation = saveMutation.reset;
 
   useEffect(() => {
-    if (!editorOpen || !organizationId) return;
+    if (!editorOpen || !organizationId || saveMutationPending) return;
     const timer = window.setTimeout(() => {
       try {
         window.localStorage.setItem(
@@ -405,7 +506,7 @@ export function EmailTemplatesPage({
           isAdmin
         ) {
           setDraftSaveStatus("saving");
-          saveMutation.mutate({
+          saveTemplateMutation({
             templateId: editingTemplateId,
             input: {
               name: draft.name.trim(),
@@ -432,25 +533,97 @@ export function EmailTemplatesPage({
     initialDraftSnapshot,
     isAdmin,
     organizationId,
-    saveMutation,
+    saveMutationPending,
+    saveTemplateMutation,
   ]);
 
   const deleteMutation = useMutation({
-    mutationFn: (templateId: string) =>
-      deleteEmailTemplate(organizationId, templateId),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["email-templates", organizationId],
-      });
-      setSelectedTemplateId("");
-      setDeleteConfirmationOpen(false);
-      setPreview(null);
-      setSendResult(null);
-      showToast({
-        type: "success",
-        title: "Template deleted",
-        message: "The email template was removed.",
-      });
+    mutationFn: async (templateIds: string[]) =>
+      Promise.all(
+        templateIds.map(async (id): Promise<{ id: string; error: string | null }> => {
+          try {
+            await deleteEmailTemplate(organizationId, id);
+            return { id, error: null };
+          } catch (error) {
+            return { id, error: errorMessage(error) };
+          }
+        }),
+      ),
+    onSuccess: (results) => {
+      const deletedIds = results
+        .filter((result) => result.error === null)
+        .map((result) => result.id);
+      const failedResults = results.filter((result) => result.error !== null);
+      const deletedIdSet = new Set(deletedIds);
+
+      if (deletedIds.length > 0) {
+        deletedIds.forEach((id) =>
+          queryClient.removeQueries({
+            queryKey: ["email-template", organizationId, id],
+            exact: true,
+          }),
+        );
+        queryClient.setQueryData<EmailTemplate[]>(
+          ["email-templates", organizationId],
+          (current) =>
+            current?.filter((template) => !deletedIdSet.has(template.id)),
+        );
+        queryClient.setQueriesData<EmailTemplatePageResponse>(
+          { queryKey: ["email-templates", organizationId, "page"] },
+          (current) => {
+            if (!current) return current;
+            const remainingItems = current.items.filter(
+              (template) => !deletedIdSet.has(template.id),
+            );
+            const removedFromPage = current.items.length - remainingItems.length;
+            return {
+              ...current,
+              items: remainingItems,
+              total_count: Math.max(0, current.total_count - removedFromPage),
+            };
+          },
+        );
+        setSelectedTemplateId((current) =>
+          deletedIdSet.has(current) ? "" : current,
+        );
+        setSelectedTemplateSnapshot((current) =>
+          current && deletedIdSet.has(current.id) ? null : current,
+        );
+        setMobilePreviewOpen(false);
+        updateSelectedTemplateIds((current) =>
+          current.filter((id) => !deletedIdSet.has(id)),
+        );
+        setPreview(null);
+        setSendResult(null);
+        showToast({
+          type: "success",
+          title: deletedIds.length === 1 ? "Template deleted" : "Templates deleted",
+          message: `${deletedIds.length} ${deletedIds.length === 1 ? "template was" : "templates were"} removed.`,
+        });
+      }
+
+      if (failedResults.length > 0) {
+        const failures = failedResults.map((result) => {
+          const name =
+            templates.find((template) => template.id === result.id)?.name ??
+            "Template";
+          return `${name}: ${result.error}`;
+        });
+        setDeleteDialogTemplateIds(
+          failedResults.map((result) => result.id),
+        );
+        updateSelectedTemplateIds(failedResults.map((result) => result.id));
+        setDeleteDialogError(failures.join(" "));
+      } else {
+        setDeleteDialogTemplateIds(null);
+        setDeleteDialogError(null);
+      }
+
+      if (deletedIds.length > 0 || failedResults.length === 0) {
+        void queryClient.invalidateQueries({
+          queryKey: ["email-templates", organizationId],
+        });
+      }
     },
   });
   const previewMutation = useMutation({
@@ -493,6 +666,7 @@ export function EmailTemplatesPage({
         gmail_account_id: selectedGmailAccountId,
       }),
     onSuccess: (result) => {
+      setSendOptionsOpen(false);
       setSendConfirmationOpen(false);
       setSendTestDialogOpen(false);
       setPreview(null);
@@ -504,25 +678,24 @@ export function EmailTemplatesPage({
 
   function selectTemplate(template: EmailTemplate) {
     setSelectedTemplateId(template.id);
+    setSelectedTemplateSnapshot(template);
+    setMobilePreviewOpen(true);
     setCreatePermissionNotice(false);
     setPreview(null);
     setSendResult(null);
-    setDeleteConfirmationOpen(false);
+    setDeleteDialogTemplateIds(null);
+    setDeleteDialogError(null);
     previewMutation.reset();
     sendMutation.reset();
   }
 
   const startNewTemplate = useCallback(() => {
     setSelectedTemplateId("");
+    setSelectedTemplateSnapshot(null);
+    setMobilePreviewOpen(false);
     setEditingTemplateId(null);
     setCreatePermissionNotice(false);
-    const blocks = [
-      createEmailBuilderBlock(
-        "paragraph",
-        'Hi {{ contact.first_name | default("there") }},',
-      ),
-      createEmailBuilderBlock("paragraph", "Best,\nYour name"),
-    ];
+    const blocks = [createEmailBuilderBlock("paragraph", "")];
     const newDraft = {
       ...emptyDraft,
       body_content: renderEmailBuilderBlocks(blocks),
@@ -573,7 +746,14 @@ export function EmailTemplatesPage({
     resetSaveMutation();
     setDraftSaveStatus("saved");
     window.requestAnimationFrame(() => nameInputRef.current?.focus());
-  }, [organizationId, resetGenerateMutation, resetSaveMutation]);
+  }, [
+    organizationId,
+    resetGenerateMutation,
+    resetSaveMutation,
+    setSelectedTemplateSnapshot,
+    setPreview,
+    setSendResult,
+  ]);
 
   useEffect(() => {
     if (!shouldCreateFromQuery || sessionQuery.isPending) return;
@@ -610,18 +790,25 @@ export function EmailTemplatesPage({
       return;
     }
 
-    if (!routeTemplateId || templatesQuery.isPending) return;
-    const template = templatesQuery.data?.find(
-      (item) => item.id === routeTemplateId,
-    );
+    if (!routeTemplateId || routeTemplateQuery.isPending) return;
+    const template = routeTemplateQuery.data;
     if (!template) {
-      if (templatesQuery.isSuccess) router.replace("/templates");
+      if (
+        routeTemplateQuery.isSuccess ||
+        (routeTemplateQuery.isError &&
+          routeTemplateQuery.error instanceof ApiError &&
+          routeTemplateQuery.error.status === 404)
+      ) {
+        router.replace("/templates");
+      }
       return;
     }
     routeInitializedRef.current = true;
     window.requestAnimationFrame(() => {
       setCreatePermissionNotice(false);
       setEditingTemplateId(template.id);
+      setSelectedTemplateId(template.id);
+      setSelectedTemplateSnapshot(template);
       const parsedBlocks = parseEmailBuilderBlocks(template.body_content);
       setBuilderBlocks(parsedBlocks ?? []);
       setSelectedBuilderBlockId(parsedBlocks?.[0]?.id ?? null);
@@ -650,11 +837,15 @@ export function EmailTemplatesPage({
     routeMode,
     routeTemplateId,
     router,
+    routeTemplateQuery.data,
+    routeTemplateQuery.error,
+    routeTemplateQuery.isError,
+    routeTemplateQuery.isPending,
+    routeTemplateQuery.isSuccess,
     sessionQuery.isPending,
+    setSelectedTemplateId,
+    setSelectedTemplateSnapshot,
     startNewTemplate,
-    templatesQuery.data,
-    templatesQuery.isPending,
-    templatesQuery.isSuccess,
   ]);
 
   function updateDraft(
@@ -668,6 +859,7 @@ export function EmailTemplatesPage({
 
   function saveTemplate(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
+    if (saveMutationPending) return;
     setFieldTouched({ name: true, subject: true, body: true });
     if (
       !isEmailDraftValid({
@@ -701,7 +893,7 @@ export function EmailTemplatesPage({
       return;
     }
     setTemplateContentError("");
-    saveMutation.mutate({
+    saveTemplateMutation({
       templateId: editingTemplateId,
       input: {
         name: draft.name.trim(),
@@ -923,8 +1115,21 @@ export function EmailTemplatesPage({
 
   const variables = variablesQuery.data ?? [];
   const variableGroups = groupEmailVariables(variables, variableSearch);
-  const previewDocument = preview
-    ? buildEmailPreviewDocument(preview.body_content)
+  const samplePreview = activeTemplate
+    ? {
+        subject: renderEmailTemplateWithSampleData(
+          activeTemplate.subject,
+          sampleContactId,
+        ),
+        body_content: renderEmailTemplateWithSampleData(
+          activeTemplate.body_content,
+          sampleContactId,
+        ),
+      }
+    : null;
+  const displayedPreview = preview ?? samplePreview;
+  const previewDocument = displayedPreview
+    ? buildEmailPreviewDocument(displayedPreview.body_content)
     : "";
   const canSend =
     Boolean(
@@ -1010,7 +1215,7 @@ export function EmailTemplatesPage({
           }}
           onRetryDraftSave={() => {
             setDraftSaveStatus("saving");
-            saveMutation.mutate({
+            saveTemplateMutation({
               templateId: editingTemplateId,
               input: {
                 name: draft.name.trim(),
@@ -1956,16 +2161,66 @@ export function EmailTemplatesPage({
         </div>
       )}
 
-      <div className={`email-template-layout${editorOpen || sessionQuery.isError ? " is-editor-open" : ""}`}>
-        {!editorOpen && !sessionQuery.isError && (
+      <div className={`email-template-layout${editorOpen || routeMode || sessionQuery.isError ? " is-editor-open" : ""}${mobilePreviewOpen ? " is-mobile-preview-open" : ""}`}>
+        {!editorOpen && !routeMode && !sessionQuery.isError && (
           <aside aria-label="Email template library" className="panel template-library">
-            <div className="template-library-heading">
-              <span className="template-library-count">
-                {templatesQuery.isPending
-                  ? "Loading"
-                  : `${templates.length} ${templates.length === 1 ? "template" : "templates"}`}
-              </span>
-            </div>
+            <label className="template-library-search">
+              <Search aria-hidden="true" size={15} />
+              <input
+                aria-label="Search templates"
+                maxLength={200}
+                onChange={(event) => {
+                  setTemplateSearchInput(event.target.value);
+                  setTemplatePage(0);
+                  preserveActiveTemplate();
+                  updateSelectedTemplateIds([]);
+                }}
+                placeholder="Search templates"
+                type="search"
+                value={templateSearchInput}
+              />
+            </label>
+            {isAdmin && templates.length > 0 && (
+              <div className="template-library-heading">
+                <label className="template-select-all">
+                  <input
+                    aria-checked={
+                      currentPageSelectedCount > 0 && !allCurrentPageSelected
+                        ? "mixed"
+                        : allCurrentPageSelected
+                    }
+                    aria-label="Select all templates on this page"
+                    checked={allCurrentPageSelected}
+                    onChange={(event) => {
+                      const pageIds = templates.map((template) => template.id);
+                      updateSelectedTemplateIds((current) =>
+                        event.target.checked
+                          ? [...new Set([...current, ...pageIds])]
+                          : current.filter((id) => !pageIds.includes(id)),
+                      );
+                    }}
+                    type="checkbox"
+                  />
+                  <span>Select page</span>
+                </label>
+              </div>
+            )}
+            {isAdmin && selectedTemplateIds.length > 0 && (
+              <div className="template-bulk-actions">
+                <span>{selectedTemplateIds.length} selected</span>
+                <button
+                  className="button button-danger"
+                  onClick={() => {
+                    setDeleteDialogTemplateIds([...selectedTemplateIds]);
+                    setDeleteDialogError(null);
+                  }}
+                  type="button"
+                >
+                  <Trash2 aria-hidden="true" size={14} />
+                  Delete selected
+                </button>
+              </div>
+            )}
 
             {(sessionQuery.isPending || (organizationId && templatesQuery.isLoading)) && (
               <p className="template-state" role="status">Loading templates…</p>
@@ -1986,9 +2241,13 @@ export function EmailTemplatesPage({
             {templatesQuery.isSuccess && templates.length === 0 && (
               <div className="template-state">
                 <span className="template-empty-icon" aria-hidden="true">✉</span>
-                <strong>No templates yet</strong>
+                <strong>
+                  {templateSearch ? "No matching templates" : "No templates yet"}
+                </strong>
                 <span>
-                  {isAdmin
+                  {templateSearch
+                    ? "Try a different search."
+                    : isAdmin
                     ? "Create a template to start building reusable outreach."
                     : "An organization admin can create shared templates."}
                 </span>
@@ -1997,24 +2256,85 @@ export function EmailTemplatesPage({
             {templates.length > 0 && (
               <ul className="template-list">
                 {templates.map((template) => (
-                  <li key={template.id}>
+                  <li
+                    className={`template-list-row${isAdmin ? " has-select" : ""}${selectedTemplateIds.includes(template.id) ? " is-selected" : ""}`}
+                    key={template.id}
+                  >
+                    {isAdmin && (
+                      <input
+                        aria-label={`Select ${template.name}`}
+                        checked={selectedTemplateIds.includes(template.id)}
+                        onChange={(event) =>
+                          updateSelectedTemplateIds((current) =>
+                            event.target.checked
+                              ? [...current, template.id]
+                              : current.filter((id) => id !== template.id),
+                          )
+                        }
+                        type="checkbox"
+                      />
+                    )}
                     <button
                       aria-current={activeTemplate?.id === template.id ? "true" : undefined}
                       className={`template-list-item${activeTemplate?.id === template.id ? " is-active" : ""}`}
                       onClick={() => selectTemplate(template)}
                       type="button"
                     >
-                      <span className="template-list-icon" aria-hidden="true">✉</span>
                       <span className="template-list-copy">
                         <strong>{template.name}</strong>
-                        <small>{template.subject}</small>
                       </span>
-                      <span className="template-list-arrow" aria-hidden="true">›</span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
+            <div className="template-library-footer">
+              <div aria-label="Template list pagination" className="template-pagination">
+                <button
+                  aria-label="Previous page"
+                  className="button button-secondary"
+                  disabled={
+                    !templatesQuery.isSuccess ||
+                    templatePage === 0 ||
+                    templatesQuery.isFetching
+                  }
+                  onClick={() => {
+                    preserveActiveTemplate();
+                    setTemplatePage((current) => Math.max(0, current - 1));
+                  }}
+                  type="button"
+                >
+                  <ChevronLeft aria-hidden="true" size={15} />
+                </button>
+                <span>
+                  Page {templatePage + 1} of {totalTemplatePages}
+                </span>
+                <button
+                  aria-label="Next page"
+                  className="button button-secondary"
+                  disabled={
+                    !templatesQuery.isSuccess ||
+                    templatePage + 1 >= totalTemplatePages ||
+                    templatesQuery.isFetching
+                  }
+                  onClick={() => {
+                    preserveActiveTemplate();
+                    setTemplatePage((current) =>
+                      Math.min(totalTemplatePages - 1, current + 1),
+                    );
+                  }}
+                  type="button"
+                >
+                  <ChevronRight aria-hidden="true" size={15} />
+                </button>
+              </div>
+              {templatesQuery.isSuccess && (
+                <span>
+                  {totalTemplateCount}{" "}
+                  {totalTemplateCount === 1 ? "template" : "templates"}
+                </span>
+              )}
+            </div>
           </aside>
         )}
 
@@ -2022,7 +2342,23 @@ export function EmailTemplatesPage({
           aria-label={editorOpen ? "Email template editor" : "Selected email template"}
           className={`template-workspace${editorOpen ? " is-editing" : " panel"}`}
         >
-          {editorOpen ? (
+          {routeMode === "edit" && routeTemplateQuery.isPending ? (
+            <p className="template-state" role="status">Loading template…</p>
+          ) : routeMode === "edit" && routeTemplateQuery.isError ? (
+            <div className="template-state template-state-error" role="alert">
+              <p>Could not load this template.</p>
+              <span>{errorMessage(routeTemplateQuery.error)}</span>
+              <button
+                className="button button-secondary"
+                onClick={() => void routeTemplateQuery.refetch()}
+                type="button"
+              >
+                Try again
+              </button>
+            </div>
+          ) : routeMode === "create" && !editorOpen ? (
+            <p className="template-state" role="status">Preparing template editor…</p>
+          ) : editorOpen ? (
             <div className="template-editor">
               <div className="template-section-heading">
                 <div>
@@ -2783,9 +3119,24 @@ export function EmailTemplatesPage({
             <div className="template-detail-view">
               <div className="template-section-heading template-detail-heading">
                 <div>
+                  <button
+                    className="button button-secondary template-mobile-back"
+                    onClick={() => setMobilePreviewOpen(false)}
+                    type="button"
+                  >
+                    <ChevronLeft aria-hidden="true" size={15} />
+                    Templates
+                  </button>
                   <h2>{activeTemplate.name}</h2>
                 </div>
                 <div className="template-detail-actions">
+                  <button
+                    className="button button-primary"
+                    onClick={() => setSendOptionsOpen(true)}
+                    type="button"
+                  >
+                    Send email
+                  </button>
                   {isAdmin && (
                     <>
                       <button
@@ -2799,7 +3150,10 @@ export function EmailTemplatesPage({
                       </button>
                       <button
                         className="button button-danger"
-                        onClick={() => setDeleteConfirmationOpen(true)}
+                        onClick={() => {
+                          setDeleteDialogTemplateIds([activeTemplate.id]);
+                          setDeleteDialogError(null);
+                        }}
                         type="button"
                       >
                         Delete
@@ -2809,249 +3163,43 @@ export function EmailTemplatesPage({
                 </div>
               </div>
 
-              {deleteConfirmationOpen && (
-                <div className="template-delete-confirm" role="alert">
-                  <span>
-                    Delete <strong>{activeTemplate.name}</strong>? This cannot be undone.
-                  </span>
-                  <div>
-                    <button
-                      className="button button-secondary"
-                      onClick={() => setDeleteConfirmationOpen(false)}
-                      type="button"
-                    >
-                      Keep template
-                    </button>
-                    <button
-                      className="button button-danger"
-                      disabled={deleteMutation.isPending}
-                      onClick={() => deleteMutation.mutate(activeTemplate.id)}
-                      type="button"
-                    >
-                      {deleteMutation.isPending ? "Deleting…" : "Delete template"}
-                    </button>
-                  </div>
-                  {deleteMutation.isError && (
-                    <span className="template-action-error" role="alert">
-                      {errorMessage(deleteMutation.error)}
-                    </span>
-                  )}
-                </div>
-              )}
-
               <div className="template-subject-row">
                 <span>Subject</span>
                 <strong>{activeTemplate.subject}</strong>
               </div>
-
-              <div className="template-preview-layout">
-                <section aria-labelledby="template-preview-heading" className="template-use-card">
-                  <div className="template-use-heading">
-                    <div>
-                      <h3 id="template-preview-heading">Preview and test</h3>
-                    </div>
+              <div className="template-detail-notices">
+                {sendResult && (
+                  <div
+                    className="email-template-alert email-template-alert-success"
+                    role="status"
+                  >
+                    {sendResult}
                   </div>
-
-                  {websitesQuery.isError && (
-                    <div className="template-inline-error" role="alert">
-                      Could not load websites: {errorMessage(websitesQuery.error)}
-                    </div>
-                  )}
-                  {accountsQuery.isError && (
-                    <div className="template-inline-error" role="alert">
-                      Could not load your Gmail accounts: {errorMessage(accountsQuery.error)}
-                    </div>
-                  )}
-
-                  <div className="template-select-grid">
-                    <label className="template-field">
-                      Website
-                      <select
-                        onChange={(event) => {
-                          setWebsiteId(event.target.value);
-                          setContactId("");
-                          setPreview(null);
-                          setSendResult(null);
-                        }}
-                        value={activeWebsiteId}
-                      >
-                        <option value="">
-                          {websitesQuery.isPending
-                            ? "Loading websites…"
-                            : websites.length
-                              ? "Select a website"
-                              : "No websites available"}
-                        </option>
-                        {websites.map((website) => (
-                          <option key={website.id} value={website.id}>
-                            {website.business_name || website.domain}
-                          </option>
-                        ))}
-                      </select>
-                      {websitesQuery.isSuccess && websites.length === 0 && (
-                        <span className="template-field-hint">
-                          Add a website before rendering a personalized preview.
-                        </span>
-                      )}
-                    </label>
-                    <label className="template-field">
-                      Contact
-                      <select
-                        disabled={!activeWebsiteId || contactsQuery.isPending}
-                        onChange={(event) => {
-                          setContactId(event.target.value);
-                          setPreview(null);
-                          setSendResult(null);
-                        }}
-                        value={contactId}
-                      >
-                        <option value="">Select a contact (optional)</option>
-                        {contacts.map((contact) => (
-                          <option key={contact.id} value={contact.id}>
-                            {contact.name || contact.business_email || "Unnamed contact"}
-                            {contact.business_email ? ` · ${contact.business_email}` : ""}
-                          </option>
-                        ))}
-                      </select>
-                      {activeWebsite && contactsQuery.isSuccess && contacts.length === 0 && (
-                        <span className="template-field-hint">
-                          No contacts are listed for this website. You can still preview the message.
-                        </span>
-                      )}
-                      {contactsQuery.isError && (
-                        <span className="template-field-hint" role="alert">
-                          Could not load contacts: {errorMessage(contactsQuery.error)}
-                        </span>
-                      )}
-                    </label>
-                    <label className="template-field template-account-field">
-                      Send from
-                      <select
-                        disabled={accounts.length === 0}
-                        onChange={(event) => {
-                          setGmailAccountId(event.target.value);
-                          setPreview(null);
-                          setSendResult(null);
-                        }}
-                        value={activeGmailAccountId}
-                      >
-                        <option value="">
-                          {accountsQuery.isPending
-                            ? "Loading Gmail accounts…"
-                            : accounts.length
-                              ? "Select a Gmail account"
-                              : "No assigned Gmail account"}
-                        </option>
-                        {accounts.map((account) => (
-                          <option key={account.id} value={account.id}>
-                            {account.email_address}
-                          </option>
-                        ))}
-                      </select>
-                      {accounts.length === 0 && accountsQuery.isSuccess && (
-                        <span className="template-field-hint">
-                          Ask an admin to assign you a connected Gmail account.
-                        </span>
-                      )}
-                    </label>
+                )}
+                {previewMutation.isError && (
+                  <div className="template-inline-error" role="alert">
+                    Could not render personalized preview: {errorMessage(previewMutation.error)}
                   </div>
-
-                  {selectedContact && !selectedContact.business_email && (
-                    <p className="template-field-hint">
-                      This contact has no business email. You can preview, but sending is unavailable.
-                    </p>
-                  )}
-                  <div className="template-preview-actions">
-                    <button
-                      className="button button-primary"
-                      disabled={
-                        !activeWebsiteId ||
-                        previewMutation.isPending ||
-                        websitesQuery.isPending ||
-                        contactsQuery.isPending
-                      }
-                      onClick={requestPreview}
-                      type="button"
-                    >
-                      {previewMutation.isPending ? "Rendering…" : "Render preview"}
-                    </button>
-                    <button
-                      className="button button-secondary"
-                      disabled={!canSend}
-                      onClick={() => setSendConfirmationOpen(true)}
-                      type="button"
-                    >
-                      Send email
-                    </button>
-                  </div>
-                  {previewMutation.isError && (
-                    <div className="template-inline-error" role="alert">
-                      Could not render preview: {errorMessage(previewMutation.error)}
-                    </div>
-                  )}
-                  {sendMutation.isError && (
-                    <div className="template-inline-error" role="alert">
-                      Email was not sent: {errorMessage(sendMutation.error)}
-                    </div>
-                  )}
-                  {sendResult && (
-                    <div className="email-template-alert email-template-alert-success" role="status">
-                      {sendResult}
-                    </div>
-                  )}
-                </section>
-
-                <section aria-label="Rendered email preview" className="template-preview-pane">
-                  {preview ? (
-                    <>
-                      <div className="template-rendered-preview-heading">
-                        <div>
-                          <p className="eyebrow">MESSAGE PREVIEW</p>
-                          <h3>{preview.subject}</h3>
-                        </div>
-                        <span className="template-preview-badge">Personalized</span>
-                      </div>
-                      <iframe
-                        className="template-preview-frame"
-                        referrerPolicy="no-referrer"
-                        sandbox=""
-                        srcDoc={previewDocument}
-                        title="Rendered email body preview"
-                      />
-                    </>
-                  ) : (
-                    <div className="template-preview-empty">
-                      <span aria-hidden="true">✉</span>
-                      <p>Select a website to preview this email.</p>
-                    </div>
-                  )}
-                </section>
+                )}
               </div>
 
-              <details className="template-fields-disclosure">
-                <summary>
-                  <strong>Personalization fields</strong>
-                  <span>{variablesQuery.isSuccess ? `${variables.length} available` : "View fields"}</span>
-                </summary>
-                {variablesQuery.isPending && (
-                  <p className="template-state" role="status">Loading fields…</p>
-                )}
-                {variablesQuery.isError && (
-                  <div className="template-inline-error" role="alert">
-                    Could not load available fields: {errorMessage(variablesQuery.error)}
+              <section aria-label="Rendered email preview" className="template-preview-pane">
+                {displayedPreview ? (
+                  <iframe
+                    className="template-preview-frame"
+                    referrerPolicy="no-referrer"
+                    sandbox=""
+                    srcDoc={previewDocument}
+                    title="Rendered email body preview"
+                  />
+                ) : (
+                  <div className="template-preview-empty">
+                    <span aria-hidden="true">✉</span>
+                    <p>Select a template to preview its email.</p>
                   </div>
                 )}
-                {!variablesQuery.isPending && !variablesQuery.isError && (
-                  <div className="template-available-variable-list">
-                    {variables.map((variable) => (
-                      <div className="template-available-variable" key={variable.path}>
-                        <code>{variable.placeholder}</code>
-                        <span>{variable.description}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </details>
+              </section>
+
             </div>
           ) : templatesQuery.isPending ? (
             <div className="template-empty-workspace" role="status">
@@ -3085,6 +3233,249 @@ export function EmailTemplatesPage({
         </section>
       </div>
 
+      {deleteDialogTemplateIds && (
+        <div className="template-modal-backdrop">
+          <section
+            aria-labelledby="template-delete-confirm-heading"
+            aria-modal="true"
+            className="template-confirm-dialog template-delete-dialog"
+            role="alertdialog"
+          >
+            <span className="template-dialog-icon" aria-hidden="true">
+              <Trash2 size={18} />
+            </span>
+            <p className="eyebrow">CONFIRM DELETE</p>
+            <h2 id="template-delete-confirm-heading">
+              {deleteDialogTemplateIds.length === 1
+                ? "Delete this template?"
+                : `Delete ${deleteDialogTemplateIds.length} templates?`}
+            </h2>
+            <p>
+              {deleteDialogTemplateIds.length === 1 ? (
+                <>
+                  This will permanently delete{" "}
+                  <strong>
+                    {templates.find(
+                      (template) =>
+                        template.id === deleteDialogTemplateIds[0],
+                    )?.name ?? "this template"}
+                  </strong>
+                  . This action cannot be undone.
+                </>
+              ) : (
+                <>
+                  This will permanently delete{" "}
+                  <strong>{deleteDialogTemplateIds.length} selected templates</strong>.
+                  This action cannot be undone.
+                </>
+              )}
+            </p>
+            {deleteDialogError && (
+              <p className="template-delete-dialog-error" role="alert">
+                {deleteDialogError}
+              </p>
+            )}
+            <div className="template-dialog-actions">
+              <button
+                className="button button-secondary"
+                disabled={deleteMutation.isPending}
+                onClick={() => {
+                  setDeleteDialogTemplateIds(null);
+                  setDeleteDialogError(null);
+                }}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button button-danger"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(deleteDialogTemplateIds)}
+                type="button"
+              >
+                {deleteMutation.isPending
+                  ? "Deleting…"
+                  : deleteDialogError
+                    ? "Retry delete"
+                    : `Delete ${deleteDialogTemplateIds.length === 1 ? "template" : "templates"}`}
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {sendOptionsOpen && activeTemplate && (
+        <div className="template-modal-backdrop">
+          <section
+            aria-labelledby="template-send-options-heading"
+            aria-modal="true"
+            className="template-confirm-dialog template-send-options-dialog"
+            role="dialog"
+          >
+            <div className="template-send-options-heading">
+              <div>
+                <p className="eyebrow">SEND TEMPLATE</p>
+                <h2 id="template-send-options-heading">Send email</h2>
+                <p>{activeTemplate.name}</p>
+              </div>
+              <button
+                aria-label="Close send email options"
+                className="button button-secondary template-send-close"
+                onClick={() => setSendOptionsOpen(false)}
+                type="button"
+              >
+                <X aria-hidden="true" size={18} />
+              </button>
+            </div>
+
+            {websitesQuery.isError && (
+              <div className="template-inline-error" role="alert">
+                Could not load websites: {errorMessage(websitesQuery.error)}
+              </div>
+            )}
+            {accountsQuery.isError && (
+              <div className="template-inline-error" role="alert">
+                Could not load your Gmail accounts:{" "}
+                {errorMessage(accountsQuery.error)}
+              </div>
+            )}
+
+            <div className="template-select-grid">
+              <label className="template-field">
+                Website
+                <select
+                  onChange={(event) => {
+                    setWebsiteId(event.target.value);
+                    setContactId("");
+                    setPreview(null);
+                    setSendResult(null);
+                  }}
+                  required
+                  value={activeWebsiteId}
+                >
+                  <option value="">
+                    {websitesQuery.isPending
+                      ? "Loading websites…"
+                      : websites.length
+                        ? "Select a website"
+                        : "No websites available"}
+                  </option>
+                  {websites.map((website) => (
+                    <option key={website.id} value={website.id}>
+                      {website.business_name || website.domain}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="template-field">
+                Contact
+                <select
+                  disabled={!activeWebsiteId || contactsQuery.isPending}
+                  onChange={(event) => {
+                    setContactId(event.target.value);
+                    setPreview(null);
+                    setSendResult(null);
+                  }}
+                  required
+                  value={contactId}
+                >
+                  <option value="">Select a contact</option>
+                  {contacts.map((contact) => (
+                    <option key={contact.id} value={contact.id}>
+                      {contact.name || contact.business_email || "Unnamed contact"}
+                      {contact.business_email ? ` · ${contact.business_email}` : ""}
+                    </option>
+                  ))}
+                </select>
+                {contactsQuery.isError && (
+                  <span className="template-field-hint" role="alert">
+                    Could not load contacts: {errorMessage(contactsQuery.error)}
+                  </span>
+                )}
+                {selectedContact && !selectedContact.business_email && (
+                  <span className="template-field-hint" role="alert">
+                    This contact has no business email.
+                  </span>
+                )}
+              </label>
+              <label className="template-field template-account-field">
+                Send from
+                <select
+                  disabled={accounts.length === 0}
+                  onChange={(event) => {
+                    setGmailAccountId(event.target.value);
+                    setPreview(null);
+                    setSendResult(null);
+                  }}
+                  required
+                  value={activeGmailAccountId}
+                >
+                  <option value="">
+                    {accountsQuery.isPending
+                      ? "Loading Gmail accounts…"
+                      : accounts.length
+                        ? "Select a Gmail account"
+                        : "No assigned Gmail account"}
+                  </option>
+                  {accounts.map((account) => (
+                    <option key={account.id} value={account.id}>
+                      {account.email_address}
+                    </option>
+                  ))}
+                </select>
+                {accounts.length === 0 && accountsQuery.isSuccess && (
+                  <span className="template-field-hint">
+                    Ask an admin to assign you a connected Gmail account.
+                  </span>
+                )}
+              </label>
+            </div>
+
+            {previewMutation.isError && (
+              <div className="template-inline-error" role="alert">
+                Could not render personalized preview:{" "}
+                {errorMessage(previewMutation.error)}
+              </div>
+            )}
+            <div className="template-dialog-actions template-send-options-actions">
+              <button
+                className="button button-secondary"
+                onClick={() => setSendOptionsOpen(false)}
+                type="button"
+              >
+                Cancel
+              </button>
+              <button
+                className="button button-secondary"
+                disabled={
+                  !activeWebsiteId ||
+                  previewMutation.isPending ||
+                  websitesQuery.isPending ||
+                  contactsQuery.isPending
+                }
+                onClick={requestPreview}
+                type="button"
+              >
+                {previewMutation.isPending
+                  ? "Rendering…"
+                  : "Render personalized preview"}
+              </button>
+              <button
+                className="button button-primary"
+                disabled={!canSend}
+                onClick={() => {
+                  setSendOptionsOpen(false);
+                  setSendConfirmationOpen(true);
+                }}
+                type="button"
+              >
+                Review and send
+              </button>
+            </div>
+          </section>
+        </div>
+      )}
+
       {sendConfirmationOpen && activeTemplate && selectedContact && (
         <div className="template-modal-backdrop">
           <section
@@ -3101,6 +3492,11 @@ export function EmailTemplatesPage({
               <strong>{selectedContact.business_email}</strong> from{" "}
               <strong>{selectedAccount?.email_address ?? "your assigned account"}</strong>.
             </p>
+            {sendMutation.isError && (
+              <div className="template-inline-error" role="alert">
+                Email was not sent: {errorMessage(sendMutation.error)}
+              </div>
+            )}
             <div className="template-dialog-actions">
               <button
                 className="button button-secondary"

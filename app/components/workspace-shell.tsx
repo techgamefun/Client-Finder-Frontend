@@ -83,6 +83,8 @@ const initialWebsiteRegistryParams: WebsiteRegistryPageParams = {
 
 export function WorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const isTemplateEditorPage =
+    pathname === "/templates/create" || /^\/templates\/[^/]+\/edit$/.test(pathname);
   const search = useSearchParams().toString();
   const currentLocation = `${pathname}${search ? `?${search}` : ""}`;
   const router = useRouter();
@@ -583,13 +585,15 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           isPersonalWorkspace={isPersonalWorkspace}
         />
         <div
-          className={`content-wrap${pathname === "/templates" ? " is-templates-page" : pathname === "/templates/create" || /^\/templates\/[^/]+\/edit$/.test(pathname) ? " is-template-editor-page" : pathname === "/websites" ? " is-websites-page" : ""}`}
+          className={`content-wrap${pathname === "/templates" ? " is-templates-page" : isTemplateEditorPage ? " is-template-editor-page" : pathname === "/websites" ? " is-websites-page" : ""}`}
         >
           {children}
-          <footer className="page-footer">
-            ProspectLoop <span>·</span> Your website data stays in your
-            connected backend.
-          </footer>
+          {!isTemplateEditorPage && (
+            <footer className="page-footer">
+              ProspectLoop <span>·</span> Your website data stays in your
+              connected backend.
+            </footer>
+          )}
         </div>
       </main>
       <CommandPalette

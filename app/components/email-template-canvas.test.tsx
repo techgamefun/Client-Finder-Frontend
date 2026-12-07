@@ -91,6 +91,15 @@ describe("EmailTemplateCanvas", () => {
     expect(screen.getByText("Add a subject line.")).toBeInTheDocument();
   });
 
+  it("places the desktop draft status at the bottom of the email preview", () => {
+    render(<CanvasHarness />);
+
+    const status = screen.getByText("Draft saved", {
+      selector: ".email-template-canvas-save-status",
+    });
+    expect(status.closest(".email-template-email-save-footer")).not.toBeNull();
+  });
+
   it("adds and removes blocks through the canvas controls", () => {
     const onBlocksChange = vi.fn();
     render(<CanvasHarness onBlocksChange={onBlocksChange} />);
@@ -109,16 +118,19 @@ describe("EmailTemplateCanvas", () => {
     expect(onBlocksChange).toHaveBeenCalled();
   });
 
-  it("offers AI writing in the template header", async () => {
+  it("offers AI writing in the header and mobile save actions", async () => {
     const user = userEvent.setup();
     const onWriteWithAI = vi.fn();
     render(<CanvasHarness initialBlocks={[]} onWriteWithAI={onWriteWithAI} />);
 
-    const aiButton = screen.getByRole("button", { name: "Write with AI" });
-    expect(aiButton.closest(".email-template-canvas-header-actions")).not.toBeNull();
-    await user.click(aiButton);
+    const aiButtons = screen.getAllByRole("button", { name: "Write with AI" });
+    expect(aiButtons).toHaveLength(2);
+    expect(aiButtons[0].closest(".email-template-canvas-header-actions")).not.toBeNull();
+    expect(aiButtons[1].closest(".email-template-canvas-mobile-save-actions")).not.toBeNull();
+    await user.click(aiButtons[0]);
+    await user.click(aiButtons[1]);
 
-    expect(onWriteWithAI).toHaveBeenCalledOnce();
+    expect(onWriteWithAI).toHaveBeenCalledTimes(2);
   });
 
   it("does not show merge field display controls", () => {

@@ -169,16 +169,18 @@ function WebsiteTableSkeleton({ rows }: { rows: number }) {
 export function PageLoading({
   label,
   variant = "generic",
+  className,
 }: {
   label: string;
   variant?: PageLoadingVariant;
+  className?: string;
 }) {
   if (variant === "simple") {
     return (
       <section
         aria-busy="true"
         aria-label={label}
-        className="simple-page-loading"
+        className={className ? `simple-page-loading ${className}` : "simple-page-loading"}
         role="status"
       >
         <span aria-hidden="true" className="simple-page-loading-spinner" />

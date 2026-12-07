@@ -28,6 +28,7 @@ import {
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowLeft,
+  Braces,
   ChevronDown,
   ChevronUp,
   GripVertical,
@@ -95,17 +96,6 @@ function isSafeEmailUrl(value: string): boolean {
 
 function blockText(block: EmailBuilderBlock) {
   return block.text.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-}
-
-function sampleName(id: SampleContactId) {
-  if (id === "jordan") return "Jordan Lee";
-  if (id === "alex") return "Alex Morgan";
-  return "Priya Shah";
-}
-
-function sampleEmail(id: SampleContactId) {
-  const firstName = sampleName(id).split(" ")[0].toLowerCase();
-  return `${firstName}@northstar.example`;
 }
 
 function fieldToken(variable: EmailTemplateVariableMetadata) {
@@ -587,21 +577,6 @@ export function EmailTemplateCanvas({
             ref={nameInputRef}
             value={draft.name}
           />
-          <div
-            aria-live="polite"
-            className={`email-template-canvas-save-status${saveStatus === "saving" ? " is-saving" : saveStatus === "error" ? " is-error" : ""}`}
-          >
-            {saveStatus === "saving" ? (
-              "Saving…"
-            ) : saveStatus === "error" ? (
-              <>
-                Draft not saved
-                <button onClick={onRetryDraftSave} type="button">Retry</button>
-              </>
-            ) : (
-              "Draft saved"
-            )}
-          </div>
           {nameError && (
             <span className="email-template-canvas-error" id="canvas-name-error">
               {nameError}
@@ -709,16 +684,8 @@ export function EmailTemplateCanvas({
               style={{ width: previewWidth === "desktop" ? 720 : 375 }}
             >
               <div className="email-template-mail-headers">
-                <div className="email-template-mail-row">
-                  <span>From</span>
-                  <strong>Alex Morgan &lt;alex@example.com&gt;</strong>
-                </div>
-                <div className="email-template-mail-row">
-                  <span>To</span>
-                  <strong>{sampleName(sampleContactId)} &lt;{sampleEmail(sampleContactId)}&gt;</strong>
-                </div>
                 <div className="email-template-mail-subject">
-                  <label htmlFor="email-template-subject">Subject</label>
+                  <label htmlFor="email-template-subject">Subject:</label>
                   <div className="email-template-mail-subject-edit">
                     <input
                       aria-describedby={subjectError ? "canvas-subject-error" : "canvas-subject-counter"}
@@ -744,7 +711,7 @@ export function EmailTemplateCanvas({
                       title="Insert field"
                       type="button"
                     >
-                      {"{{ }}" }
+                      <Braces aria-hidden="true" size={16} />
                     </button>
                     <span aria-live="polite" id="canvas-subject-counter">
                       {draft.subject.length}/150
@@ -816,7 +783,9 @@ export function EmailTemplateCanvas({
                       Click “Add block” to start your message.
                     </div>
                   )}
-                  <AddBlockMenu label="Add block" onAdd={addBlock} />
+                  {blocks.length === 0 && (
+                    <AddBlockMenu label="Add block" onAdd={addBlock} />
+                  )}
                   {bodyError && (
                     <p className="email-template-canvas-error" role="alert">{bodyError}</p>
                   )}
@@ -860,6 +829,23 @@ export function EmailTemplateCanvas({
                   Retry draft save
                 </button>
               )}
+              <div className="email-template-email-save-footer">
+                <div
+                  aria-live="polite"
+                  className={`email-template-canvas-save-status${saveStatus === "saving" ? " is-saving" : saveStatus === "error" ? " is-error" : ""}`}
+                >
+                  {saveStatus === "saving" ? (
+                    "Saving…"
+                  ) : saveStatus === "error" ? (
+                    <>
+                      Draft not saved
+                      <button onClick={onRetryDraftSave} type="button">Retry</button>
+                    </>
+                  ) : (
+                    "Draft saved"
+                  )}
+                </div>
+              </div>
             </form>
           </main>
 
@@ -867,14 +853,25 @@ export function EmailTemplateCanvas({
       </div>
       <div className="email-template-canvas-mobile-save">
         <span aria-live="polite">{saveStatus === "error" ? "Draft not saved" : saveStatus === "saving" ? "Saving…" : "Draft saved"}</span>
-        <button
-          className="button button-primary"
-          disabled={!isAdmin || savePending}
-          form="email-template-canvas-form"
-          type="submit"
-        >
-          {savePending ? "Saving…" : "Save template"}
-        </button>
+        <div className="email-template-canvas-mobile-save-actions">
+          <button
+            aria-label="Write with AI"
+            className="email-template-canvas-ai-button email-template-canvas-mobile-ai-button"
+            onClick={onWriteWithAI}
+            type="button"
+          >
+            <Sparkles aria-hidden="true" size={15} />
+            Write with AI
+          </button>
+          <button
+            className="button button-primary"
+            disabled={!isAdmin || savePending}
+            form="email-template-canvas-form"
+            type="submit"
+          >
+            {savePending ? "Saving…" : "Save template"}
+          </button>
+        </div>
       </div>
       </Popover.Root>
     </div>

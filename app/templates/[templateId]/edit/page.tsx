@@ -10,7 +10,13 @@ export default async function EditEmailTemplateRoute({
   const { templateId } = await params;
   return (
     <Suspense
-      fallback={<PageLoading label="Loading template editor" variant="simple" />}
+      fallback={
+        <PageLoading
+          className="template-editor-loading"
+          label="Loading template editor"
+          variant="simple"
+        />
+      }
     >
       <EmailTemplatesPage routeMode="edit" routeTemplateId={templateId} />
     </Suspense>
