@@ -17,6 +17,7 @@ import {
 } from "@/lib/api";
 import { parseCsvRecords } from "@/lib/csv";
 import { useToast } from "./toast-provider";
+import { useWebsiteImportTracker } from "./website-import-tracker";
 
 interface CsvWebsiteRow {
   rowNumber: number;
@@ -32,8 +33,9 @@ interface CsvImportResult {
   failures: { websiteUrl: string; message: string }[];
 }
 
-const MAX_CSV_FILE_BYTES = 10_000_000;
-const MAX_CSV_ROWS = 10_000;
+const MAX_CSV_FILE_BYTES = 100_000_000;
+const MAX_CSV_ROWS = 100_000;
+const CSV_PREVIEW_PAGE_SIZE = 200;
 
 export function CsvWebsiteImportPage({
   returnToWebsites = false,
@@ -41,12 +43,14 @@ export function CsvWebsiteImportPage({
   returnToWebsites?: boolean;
 }) {
   const showToast = useToast();
+  const registerWebsiteImport = useWebsiteImportTracker();
   const queryClient = useQueryClient();
   const csvInputRef = useRef<HTMLInputElement>(null);
   const hasUploadedCsvRef = useRef(false);
   const [csvFileName, setCsvFileName] = useState("");
   const [csvFileSize, setCsvFileSize] = useState<number | null>(null);
   const [csvRows, setCsvRows] = useState<CsvWebsiteRow[]>([]);
+  const [csvPageIndex, setCsvPageIndex] = useState(0);
   const [csvImportId, setCsvImportId] = useState<string | null>(null);
   const [csvFileError, setCsvFileError] = useState<string | null>(null);
   const [csvProgressTotal, setCsvProgressTotal] = useState(0);
@@ -132,10 +136,15 @@ export function CsvWebsiteImportPage({
         });
       } else if (result.importId) {
         setCsvImportId(result.importId);
+        const progressTracked = registerWebsiteImport(result.importId);
         showToast({
-          type: "success",
-          title: "Website import started",
-          message: `${csvProgressTotal} websites are being added in the background.`,
+          type: progressTracked ? "success" : "warning",
+          title: progressTracked
+            ? "Website import started"
+            : "Import started; progress tracking unavailable",
+          message: progressTracked
+            ? `${csvProgressTotal} websites are being added in the background.`
+            : "The import is running, but its progress could not be saved. Keep this page open to follow it.",
         });
       }
       await Promise.all([
@@ -149,11 +158,6 @@ export function CsvWebsiteImportPage({
     queryFn: () => getWebsiteCrawlImport(csvImportId!),
     enabled: csvImportId !== null,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.status === "queued" ||
-      query.state.data?.status === "processing"
-        ? 1_000
-        : false,
   });
   const csvImportStatus = csvImportStatusQuery.data;
   const csvImportIsActive =
@@ -282,6 +286,14 @@ export function CsvWebsiteImportPage({
       csvAlreadyQueuedCount -
       csvExcludedCount
     : 0;
+  const csvPageCount = Math.max(
+    1,
+    Math.ceil(csvRows.length / CSV_PREVIEW_PAGE_SIZE),
+  );
+  const visibleCsvRows = csvRows.slice(
+    csvPageIndex * CSV_PREVIEW_PAGE_SIZE,
+    (csvPageIndex + 1) * CSV_PREVIEW_PAGE_SIZE,
+  );
   async function loadCsvFile(file: File | undefined) {
     if (
       !file ||
@@ -299,6 +311,7 @@ export function CsvWebsiteImportPage({
     setCsvFileName(file.name);
     setCsvFileSize(file.size);
     setCsvRows([]);
+    setCsvPageIndex(0);
     setCsvImportId(null);
     setCsvFileError(null);
     setCsvProgressTotal(0);
@@ -343,6 +356,7 @@ export function CsvWebsiteImportPage({
     setCsvFileName("");
     setCsvFileSize(null);
     setCsvRows([]);
+    setCsvPageIndex(0);
     setCsvImportId(null);
     setCsvFileError(null);
     setCsvProgressTotal(0);
@@ -585,7 +599,7 @@ export function CsvWebsiteImportPage({
                   </tr>
                 </thead>
                 <tbody>
-                  {csvRows.map((row) => {
+                  {visibleCsvRows.map((row) => {
                     const alreadySaved =
                       duplicateChecksReady &&
                       row.domainKey !== null &&
@@ -657,6 +671,43 @@ export function CsvWebsiteImportPage({
                 </tbody>
               </table>
             </div>
+            <div className="queue-csv-preview-pagination">
+              <span aria-live="polite">
+                Showing {csvPageIndex * CSV_PREVIEW_PAGE_SIZE + 1}–
+                {Math.min(
+                  (csvPageIndex + 1) * CSV_PREVIEW_PAGE_SIZE,
+                  csvRows.length,
+                )}{" "}
+                of {csvRows.length} rows
+              </span>
+              <div>
+                <button
+                  className="button button-secondary"
+                  disabled={csvPageIndex === 0}
+                  onClick={() =>
+                    setCsvPageIndex((pageIndex) => Math.max(0, pageIndex - 1))
+                  }
+                  type="button"
+                >
+                  Previous
+                </button>
+                <span>
+                  Page {csvPageIndex + 1} of {csvPageCount}
+                </span>
+                <button
+                  className="button button-secondary"
+                  disabled={csvPageIndex + 1 >= csvPageCount}
+                  onClick={() =>
+                    setCsvPageIndex((pageIndex) =>
+                      Math.min(csvPageCount - 1, pageIndex + 1),
+                    )
+                  }
+                  type="button"
+                >
+                  Next
+                </button>
+              </div>
+            </div>
             {csvImportMutation.data &&
               csvImportMutation.data.failures.length > 0 && (
                 <p className="alert alert-error" role="alert">
@@ -723,7 +774,7 @@ async function readCsvFile(
     return {
       fileName: file.name,
       rows: [],
-      error: "CSV files must be 10 MB or smaller.",
+      error: "CSV files must be 100 MB or smaller.",
     };
   }
 

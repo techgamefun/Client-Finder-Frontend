@@ -9,6 +9,7 @@ import {
 import { useEffect, useState, type ReactNode } from "react";
 import { getAuthSession, getQueueEventsWebSocketUrl } from "@/lib/api";
 import { ToastProvider } from "./components/toast-provider";
+import { WebsiteImportTrackerProvider } from "./components/website-import-tracker";
 
 type QueueJobEvent = {
   kind: "crawler" | "pagespeed";
@@ -36,7 +37,9 @@ export function Providers({ children }: { children: ReactNode }) {
     <QueryClientProvider client={queryClient}>
       <ToastProvider>
         <QueueEventsListener />
-        {children}
+        <WebsiteImportTrackerProvider>
+          {children}
+        </WebsiteImportTrackerProvider>
       </ToastProvider>
     </QueryClientProvider>
   );

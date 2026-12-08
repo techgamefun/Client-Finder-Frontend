@@ -18,10 +18,18 @@ import {
   startWebsiteCrawlImport,
 } from "@/lib/api";
 import { useToast } from "./toast-provider";
+import { useWebsiteImportTracker } from "./website-import-tracker";
 
-const MAX_WEBSITES_PER_IMPORT = 10000;
+const MAX_WEBSITES_PER_IMPORT = 100000;
 const SYNCHRONOUS_BATCH_LIMIT = 100;
 const CREATE_GROUP_OPTION = "__create_new_group__";
+const IMPORT_STATUS_LABELS = {
+  queued: "Queued",
+  processing: "In progress",
+  completed: "Completed",
+  failed: "Failed",
+} as const;
+const importCountFormatter = new Intl.NumberFormat();
 
 export function CrawlWebsiteDialog({
   onClose,
@@ -31,6 +39,7 @@ export function CrawlWebsiteDialog({
   onWebsiteQueued?: () => void;
 }) {
   const showToast = useToast();
+  const registerWebsiteImport = useWebsiteImportTracker();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [websiteUrls, setWebsiteUrls] = useState("");
   const [groupChoice, setGroupChoice] = useState("");
@@ -91,13 +100,18 @@ export function CrawlWebsiteDialog({
   const importMutation = useMutation({
     mutationFn: startWebsiteCrawlImport,
     onSuccess: (importJob) => {
+      const progressTracked = registerWebsiteImport(importJob.id);
       setBatchImportId(importJob.id);
       completedImportIdRef.current = null;
       lastRefreshedImportProgressRef.current = 0;
       showToast({
-        type: "success",
-        title: "Website import started",
-        message: `${importJob.total_urls} URLs are being added in the background.`,
+        type: progressTracked ? "success" : "warning",
+        title: progressTracked
+          ? "Website import started"
+          : "Import started; progress tracking unavailable",
+        message: progressTracked
+          ? `${importJob.total_urls} URLs are being added in the background.`
+          : "The import is running, but its progress could not be saved. Keep this page open to follow it.",
       });
     },
   });
@@ -106,11 +120,6 @@ export function CrawlWebsiteDialog({
     queryFn: () => getWebsiteCrawlImport(batchImportId!),
     enabled: batchImportId !== null,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.status === "queued" ||
-      query.state.data?.status === "processing"
-        ? 1_000
-        : false,
   });
   const importStatus = importStatusQuery.data;
   useEffect(() => {
@@ -120,7 +129,7 @@ export function CrawlWebsiteDialog({
     if (
       importStatus.processed_url_count -
         lastRefreshedImportProgressRef.current >=
-      500
+      5_000
     ) {
       lastRefreshedImportProgressRef.current =
         importStatus.processed_url_count;
@@ -329,13 +338,11 @@ export function CrawlWebsiteDialog({
           </div>
         )}
 
-        {isCrawlPending && (
+        {isCrawlPending && !importIsActive && (
           <div className="alert" role="status">
-            {importIsActive
-              ? "Importing websites in the background…"
-              : importMutation.isPending
-                ? `Starting import for ${enteredWebsiteCount} websites…`
-                : batchMutation.isPending
+            {importMutation.isPending
+              ? `Starting import for ${enteredWebsiteCount} websites…`
+              : batchMutation.isPending
               ? `Adding ${enteredWebsiteCount} websites to the queue…`
               : "Adding website to the queue…"}
           </div>
@@ -374,38 +381,83 @@ export function CrawlWebsiteDialog({
 
         {importStatus && (
           <div
-            aria-live="polite"
-            className={
-              importStatus.status === "failed"
-                ? "alert alert-error"
-                : "alert"
-            }
-            role="status"
+            className={`crawl-import-status${importStatus.status === "failed" ? " alert-error" : ""}`}
           >
-            <p>
-              Import {importStatus.status}: {importStatus.processed_url_count} /{" "}
-              {importStatus.unique_url_count} unique URLs processed (
-              {importStatus.total_urls} submitted)
-            </p>
+            <span className="sr-only" role="status">
+              Website import {IMPORT_STATUS_LABELS[
+                importStatus.status
+              ].toLowerCase()}.
+            </span>
+            <div className="crawl-import-status-header">
+              <strong>Website import</strong>
+              <span className="crawl-import-status-badge">
+                {IMPORT_STATUS_LABELS[importStatus.status]}
+              </span>
+            </div>
+            <div className="crawl-import-progress-copy">
+              <span>
+                {importCountFormatter.format(importStatus.processed_url_count)}{" "}
+                / {importCountFormatter.format(importStatus.unique_url_count)}{" "}
+                URLs processed
+              </span>
+              <span>
+                {importCountFormatter.format(importStatus.total_urls)} submitted
+              </span>
+            </div>
             <progress
               aria-label="Website import progress"
+              aria-valuetext={`${importCountFormatter.format(importStatus.processed_url_count)} of ${importCountFormatter.format(importStatus.unique_url_count)} URLs processed`}
               max={importStatus.unique_url_count}
               value={importStatus.processed_url_count}
             />
-            <p>
-              {importStatus.queued_count} queued ·{" "}
-              {importStatus.excluded_count} excluded ·{" "}
-              {importStatus.duplicate_count} duplicates skipped
-            </p>
-            {importStatus.error && <p>{importStatus.error}</p>}
+            <div className="crawl-import-summary">
+              <div>
+                <strong>
+                  {importCountFormatter.format(importStatus.queued_count)}
+                </strong>
+                <span>Queued</span>
+              </div>
+              <div>
+                <strong>
+                  {importCountFormatter.format(importStatus.excluded_count)}
+                </strong>
+                <span>Excluded</span>
+              </div>
+              <div>
+                <strong>
+                  {importCountFormatter.format(importStatus.duplicate_count)}
+                </strong>
+                <span>Duplicates skipped</span>
+              </div>
+            </div>
+            {importStatus.error && (
+              <p className="crawl-import-error">{importStatus.error}</p>
+            )}
             {importStatus.excluded_details.length > 0 && (
-              <ul>
-                {importStatus.excluded_details.map((item) => (
-                  <li key={`${item.website_url}-${item.reason}`}>
-                    {item.website_url}: {item.reason}
-                  </li>
-                ))}
-              </ul>
+              <details className="crawl-import-exclusions">
+                <summary>
+                  Review {importCountFormatter.format(importStatus.excluded_count)}{" "}
+                  excluded websites
+                </summary>
+                {importStatus.excluded_count >
+                  importStatus.excluded_details.length && (
+                  <p>
+                    Showing the first{" "}
+                    {importCountFormatter.format(
+                      importStatus.excluded_details.length,
+                    )}{" "}
+                    exclusions.
+                  </p>
+                )}
+                <ul>
+                  {importStatus.excluded_details.map((item) => (
+                    <li key={`${item.website_url}-${item.reason}`}>
+                      <span>{item.website_url}</span>
+                      <span>{item.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              </details>
             )}
           </div>
         )}
