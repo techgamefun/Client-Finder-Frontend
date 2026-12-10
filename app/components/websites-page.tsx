@@ -1692,6 +1692,8 @@ export function WebsitesPage() {
   const indexedWebsiteCount = websiteStatsQuery.data?.indexed_count;
   const websiteCount = websiteStatsQuery.data?.website_count;
   const filteredWebsiteCount = websitesQuery.data?.total_count;
+  const displayedWebsiteCount =
+    filteredWebsiteCount ?? (cursorPaginationEnabled ? websiteCount : null);
   const visiblePage = currentPage;
   const selectedWebsiteIds = new Set(selectedWebsiteRecords.keys());
   const selectedPageCount = pageWebsites.filter((website) =>
@@ -4253,10 +4255,10 @@ export function WebsitesPage() {
                   ? 0
                   : (visiblePage - 1) * pageSize + 1}
                 –{(visiblePage - 1) * pageSize + pageWebsites.length}
-                {filteredWebsiteCount === null ||
-                filteredWebsiteCount === undefined
+                {displayedWebsiteCount === null ||
+                displayedWebsiteCount === undefined
                   ? " websites"
-                  : ` of ${filteredWebsiteCount} websites`}
+                  : ` of ${displayedWebsiteCount} websites`}
                 {websiteCount !== undefined &&
                   indexedWebsiteCount !== undefined &&
                   websiteCount !== indexedWebsiteCount &&
@@ -4291,12 +4293,12 @@ export function WebsitesPage() {
                 </button>
                 <span>
                   {visiblePage}
-                  {filteredWebsiteCount === null ||
-                  filteredWebsiteCount === undefined
+                  {displayedWebsiteCount === null ||
+                  displayedWebsiteCount === undefined
                     ? ""
                     : ` / ${Math.max(
                         1,
-                        Math.ceil(filteredWebsiteCount / pageSize),
+                        Math.ceil(displayedWebsiteCount / pageSize),
                       )}`}
                 </span>
                 <button
