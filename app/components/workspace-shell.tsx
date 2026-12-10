@@ -6,7 +6,6 @@ import dynamic from "next/dynamic";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ArrowUpRight,
   Building2,
   ChevronDown,
   ChevronRight,
@@ -16,14 +15,12 @@ import {
   LoaderCircle,
   LogOut,
   Menu,
-  Megaphone,
   Moon,
   Monitor,
   PanelLeft,
   PanelLeftClose,
   Plus,
   RefreshCw,
-  Search,
   Settings,
   Sun,
   X,
@@ -91,7 +88,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const showToast = useToast();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsModalSection, setSettingsModalSection] = useState<
     string | undefined
@@ -203,13 +199,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function handleShortcut(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setMobileMenuOpen(false);
-        setCommandPaletteOpen(true);
-        return;
-      }
-
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "b") {
         event.preventDefault();
         if (window.matchMedia("(max-width: 1023px)").matches) {
@@ -578,7 +567,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           location={currentLocation}
           mobileMenuOpen={mobileMenuOpen}
           mobileMenuButtonRef={mobileMenuButtonRef}
-          onCommandPaletteOpen={() => setCommandPaletteOpen(true)}
           onMobileMenuOpen={() => setMobileMenuOpen(true)}
           pathname={pathname}
           role={sessionQuery.data.user.role}
@@ -596,13 +584,6 @@ export function WorkspaceShell({ children }: { children: ReactNode }) {
           )}
         </div>
       </main>
-      <CommandPalette
-        isPersonalWorkspace={isPersonalWorkspace}
-        isPlatformAdmin={isPlatformAdmin}
-        onClose={() => setCommandPaletteOpen(false)}
-        open={commandPaletteOpen}
-        role={sessionQuery.data.user.role}
-      />
       {settingsModalIsOpen && (
         <SettingsModal
           initialSection={activeSettingsSection}
@@ -628,7 +609,6 @@ function WorkspaceTopBar({
   location,
   mobileMenuOpen,
   mobileMenuButtonRef,
-  onCommandPaletteOpen,
   onMobileMenuOpen,
   pathname,
   role,
@@ -638,7 +618,6 @@ function WorkspaceTopBar({
   location: string;
   mobileMenuOpen: boolean;
   mobileMenuButtonRef: RefObject<HTMLButtonElement | null>;
-  onCommandPaletteOpen: () => void;
   onMobileMenuOpen: () => void;
   pathname: string;
   role: NavigationRole;
@@ -700,16 +679,6 @@ function WorkspaceTopBar({
               <span>{action.label}</span>
             </Link>
           )}
-          <button
-            aria-label="Search pages and actions (Ctrl or Command+K)"
-            className="command-palette-trigger"
-            onClick={onCommandPaletteOpen}
-            type="button"
-          >
-            <Search aria-hidden="true" size={17} strokeWidth={2} />
-            <span>Search</span>
-            <kbd>Ctrl K</kbd>
-          </button>
         </div>
       </div>
     </header>
@@ -791,7 +760,7 @@ function getWorkspaceAction(
   }
   if (pathname === "/websites" || pathname.startsWith("/websites/")) {
     return {
-      label: "Index website",
+      label: "Add websites",
       href: "/websites?crawl=1",
       icon: Plus,
     };
@@ -858,189 +827,6 @@ function isKnownWorkspaceRoute(pathname: string) {
     /^\/templates\/[^/]+\/edit$/.test(pathname) ||
     /^\/organization\/members\/[^/]+$/.test(pathname) ||
     /^\/websites\/[^/]+$/.test(pathname)
-  );
-}
-
-interface CommandEntry {
-  id: string;
-  label: string;
-  description: string;
-  href: string;
-  icon: LucideIcon;
-  keywords: string;
-}
-
-function CommandPalette({
-  isPersonalWorkspace,
-  isPlatformAdmin,
-  onClose,
-  open,
-  role,
-}: {
-  isPersonalWorkspace: boolean;
-  onClose: () => void;
-  open: boolean;
-  role: NavigationRole;
-  isPlatformAdmin: boolean;
-}) {
-  const router = useRouter();
-  const dialogRef = useRef<HTMLDialogElement>(null);
-  const searchInputRef = useRef<HTMLInputElement>(null);
-  const [query, setQuery] = useState("");
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    if (open && !dialog.open) {
-      setQuery("");
-      dialog.showModal();
-      window.requestAnimationFrame(() => searchInputRef.current?.focus());
-    } else if (!open && dialog.open) {
-      dialog.close();
-    }
-  }, [open]);
-
-  const entries = getVisibleNavigationSections(
-    role,
-    isPersonalWorkspace,
-    isPlatformAdmin,
-  ).flatMap((section) =>
-    section.items.flatMap((item) =>
-      (item.children ?? [item])
-        .map((entry) => ({
-          id: entry.id,
-          label: entry.label,
-          description: section.label ?? "Workspace",
-          href: entry.href,
-          icon: entry.icon,
-          keywords: `${section.label ?? ""} ${entry.label} ${entry.href}`,
-        })),
-    ),
-  );
-  const quickActions: CommandEntry[] = [
-    {
-      id: "start-index",
-      label: "Start indexing",
-      description: "Index a website and extract business details",
-      href: "/websites?crawl=1",
-      icon: Globe,
-      keywords: "index website research",
-    },
-    ...(role === "admin"
-      ? [
-          {
-            id: "new-campaign",
-            label: "New campaign",
-            description: "Set up an email campaign",
-            href: "/campaigns?create=1",
-            icon: Megaphone,
-            keywords: "email outreach create",
-          },
-        ]
-      : []),
-  ];
-  const normalizedQuery = query.trim().toLocaleLowerCase();
-  const matches = (entry: CommandEntry) =>
-    !normalizedQuery ||
-    `${entry.label} ${entry.description} ${entry.keywords}`
-      .toLocaleLowerCase()
-      .includes(normalizedQuery);
-  const matchingPages = entries.filter(matches).slice(0, 6);
-  const matchingActions = quickActions.filter(matches);
-  function navigateTo(href: string) {
-    onClose();
-    router.push(href);
-  }
-
-  return (
-    <dialog
-      aria-labelledby="command-palette-title"
-      className="command-palette-dialog"
-      onCancel={(event) => {
-        event.preventDefault();
-        onClose();
-      }}
-      onClick={(event) => {
-        if (event.target === event.currentTarget) onClose();
-      }}
-      ref={dialogRef}
-    >
-      <h2 className="sr-only" id="command-palette-title">
-        Command palette
-      </h2>
-      <label className="command-palette-search">
-        <Search aria-hidden="true" size={20} strokeWidth={2} />
-        <span className="sr-only">Search pages and actions</span>
-        <input
-          autoComplete="off"
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search pages and actions..."
-          ref={searchInputRef}
-          type="search"
-          value={query}
-        />
-        <kbd>Esc</kbd>
-      </label>
-      <div className="command-palette-results">
-        {matchingActions.length > 0 && (
-          <section aria-label="Quick actions">
-            <h3>Quick actions</h3>
-            {matchingActions.map((entry) => (
-              <CommandPaletteButton
-                entry={entry}
-                key={entry.id}
-                onSelect={navigateTo}
-              />
-            ))}
-          </section>
-        )}
-        {matchingPages.length > 0 && (
-          <section aria-label="Pages">
-            <h3>Pages</h3>
-            {matchingPages.map((entry) => (
-              <CommandPaletteButton
-                entry={entry}
-                key={entry.id}
-                onSelect={navigateTo}
-              />
-            ))}
-          </section>
-        )}
-        {matchingActions.length === 0 &&
-          matchingPages.length === 0 && (
-            <p className="command-palette-empty">No matching results.</p>
-          )}
-      </div>
-    </dialog>
-  );
-}
-
-function CommandPaletteButton({
-  entry,
-  onSelect,
-}: {
-  entry: CommandEntry;
-  onSelect: (href: string) => void;
-}) {
-  const Icon = entry.icon;
-  return (
-    <button
-      className="command-palette-result"
-      onClick={() => onSelect(entry.href)}
-      type="button"
-    >
-      <Icon aria-hidden="true" size={18} strokeWidth={2} />
-      <span>
-        <strong>{entry.label}</strong>
-        <small>{entry.description}</small>
-      </span>
-      <ArrowUpRight
-        aria-hidden="true"
-        className="command-palette-result-tail"
-        size={16}
-        strokeWidth={2}
-      />
-    </button>
   );
 }
 

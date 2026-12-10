@@ -12,7 +12,13 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { createPortal } from "react-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+  type InfiniteData,
+} from "@tanstack/react-query";
 import {
   Check,
   ChevronDown,
@@ -57,6 +63,7 @@ import type {
   WebsiteGroupAction,
   WebsiteBulkEnrichmentResult,
   WebsitePageType,
+  WebsiteRegistryPage,
   WebsiteRegistryPageParams,
   WebsiteRegistrySortKey,
   WebsiteRegistryColumnId,
@@ -70,8 +77,13 @@ import { currencyOptions } from "@/lib/currencies";
 import { CrawlWebsiteDialog } from "./crawler-page";
 import { WebsiteServicesDialog } from "./website-services-dialog";
 import { useToast } from "./toast-provider";
-import { WebsiteTableLoading } from "./page-loading";
+import { PageLoading } from "./page-loading";
 import { useUserPreferences } from "@/lib/user-preferences";
+
+type RegistryPageParam = {
+  cursor?: string;
+  offset: number;
+};
 
 const pageTypes: WebsitePageType[] = [
   "business_site",
@@ -88,7 +100,6 @@ const pageTypes: WebsitePageType[] = [
   "media",
   "other",
 ];
-const pageSizes = [10, 25, 50];
 const websiteColumnGroups: {
   label: string;
   columns: { id: WebsiteRegistryColumnId; label: string }[];
@@ -906,6 +917,7 @@ function PageSpeedScoreCell({
     <td
       className="website-pagespeed-score-cell"
       data-column={column}
+      data-has-value={score !== null}
       data-label={label}
     >
       <span
@@ -993,8 +1005,7 @@ export function WebsitesPage() {
   const websiteGroupDialogRef = useRef<HTMLDialogElement>(null);
   const bulkActionDialogRef = useRef<HTMLDialogElement>(null);
   const websiteFiltersDialogRef = useRef<HTMLDialogElement>(null);
-  const enrichmentMenuRef = useRef<HTMLDivElement>(null);
-  const enrichmentTriggerRef = useRef<HTMLButtonElement>(null);
+  const enrichmentDialogRef = useRef<HTMLDialogElement>(null);
   const [enrichmentMenuOpen, setEnrichmentMenuOpen] = useState(false);
   const [crawlDialogOpen, setCrawlDialogOpen] = useState(false);
   const [websiteGroupMode, setWebsiteGroupMode] = useState<
@@ -1045,11 +1056,7 @@ export function WebsitesPage() {
   }, [router, shouldOpenCrawlDialog]);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState(search);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [cursorHistory, setCursorHistory] = useState<
-    (string | undefined)[]
-  >([undefined]);
+  const pageSize = 50;
   const [sort, setSort] = useState<WebsiteSort | null>(null);
   const [category, setCategory] = useState("all");
   const [discoverySource, setDiscoverySource] = useState("all");
@@ -1135,12 +1142,6 @@ export function WebsitesPage() {
     numericFilter(maximumServicePrice) === null;
   const registryParams: WebsiteRegistryPageParams = {
     limit: pageSize,
-    offset: cursorPaginationEnabled
-      ? undefined
-      : (currentPage - 1) * pageSize,
-    cursor: cursorPaginationEnabled
-      ? cursorHistory[currentPage - 1]
-      : undefined,
     search: debouncedSearch.trim(),
     group_id: websiteGroupFilterId || undefined,
     status: statusFilter === "all" ? undefined : statusFilter,
@@ -1182,27 +1183,38 @@ export function WebsitesPage() {
     sort_by: sort?.key,
     sort_direction: sort?.direction,
   };
-  const websitesQuery = useQuery({
+  const websitesQuery = useInfiniteQuery<
+    WebsiteRegistryPage,
+    Error,
+    InfiniteData<WebsiteRegistryPage>,
+    ReturnType<typeof websiteRegistryPageQueryKey>,
+    RegistryPageParam
+  >({
     queryKey: websiteRegistryPageQueryKey(registryParams),
-    queryFn: () => getWebsiteRegistryPage(registryParams),
+    queryFn: ({ pageParam }) =>
+      getWebsiteRegistryPage({
+        ...registryParams,
+        cursor: cursorPaginationEnabled ? pageParam.cursor : undefined,
+        offset: cursorPaginationEnabled ? undefined : pageParam.offset,
+      }),
+    initialPageParam: { cursor: undefined, offset: 0 },
+    getNextPageParam: (lastPage, pages) =>
+      cursorPaginationEnabled
+        ? lastPage.next_cursor
+          ? { cursor: lastPage.next_cursor, offset: 0 }
+          : undefined
+        : lastPage.has_more
+          ? { cursor: undefined, offset: pages.length * pageSize }
+          : undefined,
     enabled: authSessionQuery.isSuccess,
     staleTime: 60_000,
     retry: false,
   });
-  useEffect(() => {
-    const nextCursor = websitesQuery.data?.next_cursor;
-    if (!nextCursor || !cursorPaginationEnabled) return;
-    setCursorHistory((current) => {
-      if (current[currentPage] === nextCursor) return current;
-      const next = [...current];
-      next[currentPage] = nextCursor;
-      return next;
-    });
-  }, [
-    currentPage,
-    cursorPaginationEnabled,
-    websitesQuery.data?.next_cursor,
-  ]);
+  const {
+    fetchNextPage,
+    hasNextPage,
+    isFetchingNextPage,
+  } = websitesQuery;
   const websiteStatsQuery = useQuery({
     queryKey: ["websites", "registry-stats"],
     queryFn: getWebsiteRegistryStats,
@@ -1236,29 +1248,6 @@ export function WebsitesPage() {
     refetchInterval: enrichmentMenuOpen ? 15_000 : false,
     retry: false,
   });
-  useEffect(() => {
-    if (!enrichmentMenuOpen) return;
-    function handlePointerDown(event: PointerEvent) {
-      if (
-        event.target instanceof Node &&
-        !enrichmentMenuRef.current?.contains(event.target)
-      ) {
-        setEnrichmentMenuOpen(false);
-      }
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setEnrichmentMenuOpen(false);
-        enrichmentTriggerRef.current?.focus();
-      }
-    }
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [enrichmentMenuOpen]);
   const updateMutation = useMutation({
     mutationFn: ({
       websiteId,
@@ -1365,7 +1354,6 @@ export function WebsitesPage() {
       if (selectedWebsiteGroupId === groupId) setSelectedWebsiteGroupId("");
       if (websiteGroupFilterId === groupId) {
         setWebsiteGroupFilterId("");
-        resetPage();
       }
       setEditingWebsiteGroupName(false);
       await refreshWebsiteGroups();
@@ -1612,7 +1600,8 @@ export function WebsitesPage() {
       run: () => pagespeedBulkMutation.mutate(),
     },
   ];
-  const pageWebsites = websitesQuery.data?.items ?? [];
+  const pageWebsites =
+    websitesQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const visibleWebsiteIds = pageWebsites.map((website) => website.id);
   const visibleCrawlTimestamps = pageWebsites.map(
     (website) => website.crawled_at,
@@ -1691,10 +1680,9 @@ export function WebsitesPage() {
   }));
   const indexedWebsiteCount = websiteStatsQuery.data?.indexed_count;
   const websiteCount = websiteStatsQuery.data?.website_count;
-  const filteredWebsiteCount = websitesQuery.data?.total_count;
+  const filteredWebsiteCount = websitesQuery.data?.pages[0]?.total_count;
   const displayedWebsiteCount =
     filteredWebsiteCount ?? (cursorPaginationEnabled ? websiteCount : null);
-  const visiblePage = currentPage;
   const selectedWebsiteIds = new Set(selectedWebsiteRecords.keys());
   const selectedPageCount = pageWebsites.filter((website) =>
     selectedWebsiteIds.has(website.id),
@@ -1952,11 +1940,6 @@ export function WebsitesPage() {
     websiteGroupDialogRef.current?.showModal();
   }
 
-  function resetPage() {
-    setCurrentPage(1);
-    setCursorHistory([undefined]);
-  }
-
   function updateDraftWebsiteFilter<K extends keyof WebsiteFilterDraft>(
     key: K,
     value: WebsiteFilterDraft[K],
@@ -2050,7 +2033,6 @@ export function WebsitesPage() {
     setServiceCurrencyFilter(draftWebsiteFilters.serviceCurrency);
     setMinimumServicePrice(draftWebsiteFilters.minimumServicePrice);
     setMaximumServicePrice(draftWebsiteFilters.maximumServicePrice);
-    resetPage();
     closeWebsiteFilters();
   }
 
@@ -2059,7 +2041,6 @@ export function WebsitesPage() {
   }
 
   function toggleSort(key: WebsiteSortKey) {
-    setCurrentPage(1);
     setSort((current) => ({
       key,
       direction:
@@ -2431,7 +2412,6 @@ export function WebsitesPage() {
             </span>
             <input
               onChange={(event) => {
-                resetPage();
                 setSearch(event.target.value);
               }}
               placeholder="Search websites"
@@ -2446,7 +2426,6 @@ export function WebsitesPage() {
               aria-label="Filter by website group"
               disabled={websiteGroupsQuery.isLoading}
               onChange={(event) => {
-                resetPage();
                 setWebsiteGroupFilterId(event.target.value);
               }}
               value={websiteGroupFilterId}
@@ -2994,7 +2973,6 @@ export function WebsitesPage() {
                   const key = websiteSortOptions.find(
                     (option) => option.key === event.target.value,
                   )?.key;
-                  setCurrentPage(1);
                   setSort((current) =>
                     key
                       ? {
@@ -3049,14 +3027,6 @@ export function WebsitesPage() {
             </button>
           </div>
           <div className="website-registry-actions">
-            <button
-              className="button button-primary website-add-button"
-              onClick={() => setCrawlDialogOpen(true)}
-              type="button"
-            >
-              <Plus aria-hidden="true" size={15} strokeWidth={2} />
-              <span>Add website</span>
-            </button>
             <details className="website-columns-menu">
               <summary>
                 <Columns3 aria-hidden="true" size={15} strokeWidth={1.8} />
@@ -3092,17 +3062,14 @@ export function WebsitesPage() {
                 </p>
               </div>
             </details>
-            <div className="website-enrichment-menu" ref={enrichmentMenuRef}>
+            <div className="website-enrichment-menu">
               <button
-                aria-controls={
-                  enrichmentMenuOpen
-                    ? "website-enrichment-options"
-                    : undefined
-                }
-                aria-expanded={enrichmentMenuOpen}
+                aria-haspopup="dialog"
                 className="website-enrichment-trigger"
-                onClick={() => setEnrichmentMenuOpen((open) => !open)}
-                ref={enrichmentTriggerRef}
+                onClick={() => {
+                  setEnrichmentMenuOpen(true);
+                  enrichmentDialogRef.current?.showModal();
+                }}
                 type="button"
               >
                 <Sparkles aria-hidden="true" size={15} />
@@ -3113,93 +3080,105 @@ export function WebsitesPage() {
                   size={14}
                 />
               </button>
-              {enrichmentMenuOpen && (
-                <div
-                  aria-label="Website enrichment actions"
-                  className="website-enrichment-popover"
-                  id="website-enrichment-options"
-                  role="region"
-                >
-                  <div className="website-enrichment-heading">
-                    <strong>Fill missing data</strong>
-                    <p>
-                      Counts cover all saved websites and include work already
-                      in progress.
-                    </p>
-                  </div>
-                  {enrichmentCountsQuery.isError && (
-                    <div className="website-enrichment-error" role="alert">
-                      <span>Couldn’t load missing counts.</span>
-                      <button
-                        className="website-enrichment-retry"
-                        onClick={() => void enrichmentCountsQuery.refetch()}
-                        type="button"
-                      >
-                        Retry
-                      </button>
-                    </div>
-                  )}
-                  {enrichmentCountsQuery.isLoading && (
-                    <p
-                      aria-live="polite"
-                      className="website-enrichment-loading"
-                    >
-                      Loading missing counts…
-                    </p>
-                  )}
-                  <div className="website-enrichment-options">
-                    {enrichmentActions.map((action) => (
-                      <button
-                        aria-label={
-                          action.count === undefined
-                            ? action.label
-                            : `${action.label}, ${formatMissingCount(action.count, action.countItem)}`
-                        }
-                        className="website-enrichment-option"
-                        disabled={
-                          registryBulkActionPending ||
-                          action.count === 0 ||
-                          (action.count === undefined &&
-                            !enrichmentCountsQuery.isError)
-                        }
-                        key={action.label}
-                        onClick={() => {
-                          setEnrichmentMenuOpen(false);
-                          action.run();
-                        }}
-                        type="button"
-                      >
-                        <span className="website-enrichment-option-copy">
-                          <span className="website-enrichment-option-title">
-                            {action.pending ? action.pendingLabel : action.label}
-                          </span>
-                          <span className="website-enrichment-option-description">
-                            {action.description}
-                          </span>
-                        </span>
-                        <span
-                          aria-hidden="true"
-                          className="website-enrichment-count"
-                        >
-                          {action.count === undefined ? "—" : action.count}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
-            <button
-              aria-label="Refresh websites"
-              className="icon-button refresh-button"
-              disabled={websitesQuery.isFetching}
-              onClick={() => void websitesQuery.refetch()}
-              type="button"
-            >
-              <RotateCcw aria-hidden="true" size={15} strokeWidth={1.8} />
-            </button>
           </div>
         </div>
+        <dialog
+          aria-labelledby="website-enrichment-title"
+          className="website-enrichment-dialog"
+          onCancel={(event) => {
+            event.preventDefault();
+            setEnrichmentMenuOpen(false);
+            enrichmentDialogRef.current?.close();
+          }}
+          onClick={(event) => {
+            if (event.target === event.currentTarget) {
+              setEnrichmentMenuOpen(false);
+              enrichmentDialogRef.current?.close();
+            }
+          }}
+          ref={enrichmentDialogRef}
+        >
+          <div className="website-enrichment-modal">
+            <header className="website-enrichment-heading">
+              <div>
+                <strong id="website-enrichment-title">Fill missing data</strong>
+                <p>
+                  Counts cover all saved websites and include work already in
+                  progress.
+                </p>
+              </div>
+              <button
+                aria-label="Close enrichment"
+                className="icon-button"
+                onClick={() => {
+                  setEnrichmentMenuOpen(false);
+                  enrichmentDialogRef.current?.close();
+                }}
+                type="button"
+              >
+                <X aria-hidden="true" size={17} />
+              </button>
+            </header>
+            {enrichmentCountsQuery.isError && (
+              <div className="website-enrichment-error" role="alert">
+                <span>Couldn’t load missing counts.</span>
+                <button
+                  className="website-enrichment-retry"
+                  onClick={() => void enrichmentCountsQuery.refetch()}
+                  type="button"
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            {enrichmentCountsQuery.isLoading && (
+              <p aria-live="polite" className="website-enrichment-loading">
+                Loading missing counts…
+              </p>
+            )}
+            <div className="website-enrichment-options">
+              {enrichmentActions.map((action) => (
+                <button
+                  aria-label={
+                    action.count === undefined
+                      ? action.label
+                      : `${action.label}, ${formatMissingCount(action.count, action.countItem)}`
+                  }
+                  className="website-enrichment-option"
+                  disabled={
+                    registryBulkActionPending ||
+                    action.count === 0 ||
+                    (action.count === undefined &&
+                      !enrichmentCountsQuery.isError)
+                  }
+                  key={action.label}
+                  onClick={() => {
+                    setEnrichmentMenuOpen(false);
+                    enrichmentDialogRef.current?.close();
+                    action.run();
+                  }}
+                  type="button"
+                >
+                  <span className="website-enrichment-option-copy">
+                    <span className="website-enrichment-option-title">
+                      {action.pending ? action.pendingLabel : action.label}
+                    </span>
+                    <span className="website-enrichment-option-description">
+                      {action.description}
+                    </span>
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="website-enrichment-count"
+                  >
+                    {action.count === undefined ? "—" : action.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </dialog>
 
         {selectedCount > 0 && (
           <div
@@ -3444,12 +3423,10 @@ export function WebsitesPage() {
             </button>
           </div>
         ) : websitesQuery.isLoading ? (
-          <WebsiteTableLoading
-            hiddenColumns={allWebsiteColumns
-              .filter((column) => !visibleWebsiteColumns.includes(column))
-              .join(" ")}
+          <PageLoading
+            className="website-registry-simple-loading"
             label="Loading websites"
-            rows={6}
+            variant="simple"
           />
         ) : pageWebsites.length === 0 ? (
           <div className="empty-state table-state">
@@ -3486,6 +3463,16 @@ export function WebsitesPage() {
                   websiteScrollTimerRef.current = null;
                   snapWebsiteTableToColumn(element);
                 }, 120);
+                if (
+                  element.scrollHeight -
+                    element.scrollTop -
+                    element.clientHeight <
+                  800 &&
+                  hasNextPage &&
+                  !isFetchingNextPage
+                ) {
+                  void fetchNextPage();
+                }
               }}
               tabIndex={0}
               data-hidden-columns={allWebsiteColumns
@@ -3667,7 +3654,7 @@ export function WebsitesPage() {
                             type="checkbox"
                           />
                           <span>
-                            {(visiblePage - 1) * pageSize + index + 1}
+                            {index + 1}
                           </span>
                           <WebsiteRowActionsMenu
                             disabled={
@@ -3767,6 +3754,7 @@ export function WebsitesPage() {
                         className="website-emails-cell"
                         data-column="emails"
                         data-label="Emails"
+                        data-has-value={website.emails.length > 0}
                       >
                         {website.emails.length ? (
                           <div
@@ -3819,6 +3807,7 @@ export function WebsitesPage() {
                         className="website-phones-cell"
                         data-column="phones"
                         data-label="Phone numbers"
+                        data-has-value={website.phones.length > 0}
                       >
                         {website.phones.length ? (
                           <div
@@ -3871,6 +3860,7 @@ export function WebsitesPage() {
                         className="website-outreach-cell"
                         data-column="outreach_from"
                         data-label="Outreach from"
+                        data-has-value={Boolean(website.outreach_from_email)}
                       >
                         {website.outreach_from_email ? (
                           <span
@@ -3889,6 +3879,10 @@ export function WebsitesPage() {
                         className="website-keywords-cell"
                         data-column="keywords"
                         data-label="Keywords"
+                        data-has-value={
+                          (corpusWordsByWebsite.get(website.id)?.words.length ??
+                            0) > 0
+                        }
                       >
                         <div
                           aria-label={`Corpus keywords for ${website.domain}`}
@@ -3934,7 +3928,11 @@ export function WebsitesPage() {
                           )}
                         </div>
                       </td>
-                      <td data-column="website_type" data-label="Website type">
+                      <td
+                        data-column="website_type"
+                        data-has-value={Boolean(website.page_type)}
+                        data-label="Website type"
+                      >
                         <div className="website-type-recompute-control">
                           <select
                             aria-label={`Website type for ${website.domain}`}
@@ -3983,7 +3981,11 @@ export function WebsitesPage() {
                           </button>
                         </div>
                       </td>
-                      <td data-column="site_topic" data-label="Site topic">
+                      <td
+                        data-column="site_topic"
+                        data-has-value={website.site_topic.length > 0}
+                        data-label="Site topic"
+                      >
                         <input
                           aria-label={`Site topic for ${website.domain}`}
                           className="website-review-input"
@@ -4023,7 +4025,11 @@ export function WebsitesPage() {
                           }
                         />
                       </td>
-                      <td data-column="service" data-label="Service">
+                      <td
+                        data-column="service"
+                        data-has-value={website.services.length > 0}
+                        data-label="Service"
+                      >
                         <button
                           aria-label={`Manage services for ${website.domain}`}
                           className="website-service-cell-button"
@@ -4062,6 +4068,13 @@ export function WebsitesPage() {
                       <td
                         data-column="service_price"
                         data-label="Price"
+                        data-has-value={
+                          website.services.some(
+                            (service) =>
+                              service.amount !== null &&
+                              service.currency_code !== null,
+                          )
+                        }
                       >
                         {website.services.length > 0 ? (
                           <div className="website-service-price-cell">
@@ -4102,28 +4115,43 @@ export function WebsitesPage() {
                       <td
                         data-column="hypestat_monthly_visits"
                         data-label="Monthly visits"
+                        data-has-value={
+                          website.hypestat_monthly_visits !== null
+                        }
                       >
                         {formatTableNumber(website.hypestat_monthly_visits)}
                       </td>
                       <td
                         data-column="hypestat_referring_domains"
                         data-label="Referring domains"
+                        data-has-value={
+                          website.hypestat_referring_domains !== null
+                        }
                       >
                         {formatTableNumber(website.hypestat_referring_domains)}
                       </td>
                       <td
                         data-column="hypestat_global_rank"
                         data-label="Global rank"
+                        data-has-value={website.hypestat_global_rank !== null}
                       >
                         {formatTableNumber(website.hypestat_global_rank)}
                       </td>
-                      <td data-column="hypestat_country" data-label="Country">
+                      <td
+                        data-column="hypestat_country"
+                        data-has-value={Boolean(website.hypestat_country)}
+                        data-label="Country"
+                      >
                         {website.hypestat_country ?? "—"}
                       </td>
                       <td
                         className="website-hypestat-country-cell"
                         data-column="hypestat_backlink_countries"
                         data-label="Backlinks by country"
+                        data-has-value={
+                          website.hypestat_referring_domains_by_country.length >
+                          0
+                        }
                       >
                         {website.hypestat_referring_domains_by_country.length ? (
                           [...website.hypestat_referring_domains_by_country]
@@ -4142,12 +4170,19 @@ export function WebsitesPage() {
                         className="website-hypestat-country-cell"
                         data-column="hypestat_audience_countries"
                         data-label="Audience countries"
+                        data-has-value={
+                          website.hypestat_audience_countries.length > 0
+                        }
                       >
                         {website.hypestat_audience_countries.length
                           ? website.hypestat_audience_countries.join(", ")
                           : "—"}
                       </td>
-                      <td data-column="language" data-label="Language">
+                      <td
+                        data-column="language"
+                        data-has-value={Boolean(website.language)}
+                        data-label="Language"
+                      >
                         <input
                           aria-label={`Language for ${website.domain}`}
                           className="website-review-input website-language-input"
@@ -4183,13 +4218,20 @@ export function WebsitesPage() {
                           }
                         />
                       </td>
-                      <td data-column="crawled_at" data-label="Crawled at">
+                      <td
+                        data-column="crawled_at"
+                        data-has-value={Boolean(website.crawled_at)}
+                        data-label="Crawled at"
+                      >
                         <CrawledAtCell value={website.crawled_at} />
                       </td>
                       <td
                         className="website-ahrefs-dr-cell"
                         data-column="ahrefs_domain_rating"
                         data-label="DR"
+                        data-has-value={
+                          website.ahrefs_domain_rating !== null
+                        }
                       >
                         {website.ahrefs_domain_rating === null
                           ? "—"
@@ -4245,71 +4287,58 @@ export function WebsitesPage() {
                       />
                     </tr>
                   ))}
+                  {isFetchingNextPage && (
+                    <tr className="website-infinite-loading-row">
+                      <td colSpan={visibleWebsiteColumns.length + 2}>
+                        <span
+                          aria-label="Loading more websites"
+                          className="website-infinite-loading"
+                          role="status"
+                        >
+                          <span
+                            aria-hidden="true"
+                            className="website-infinite-spinner"
+                          />
+                          Loading more websites...
+                        </span>
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
             <div className="table-footer">
-              <span>
-                Showing{" "}
-                {pageWebsites.length === 0
-                  ? 0
-                  : (visiblePage - 1) * pageSize + 1}
-                –{(visiblePage - 1) * pageSize + pageWebsites.length}
-                {displayedWebsiteCount === null ||
-                displayedWebsiteCount === undefined
-                  ? " websites"
-                  : ` of ${displayedWebsiteCount} websites`}
+              <div className="website-registry-totals" aria-live="polite">
+                <span className="website-registry-total">
+                  <strong>
+                    {displayedWebsiteCount === null ||
+                    displayedWebsiteCount === undefined
+                      ? "—"
+                      : displayedWebsiteCount.toLocaleString()}
+                  </strong>
+                  {" websites"}
+                </span>
                 {websiteCount !== undefined &&
                   indexedWebsiteCount !== undefined &&
-                  websiteCount !== indexedWebsiteCount &&
-                  ` (${indexedWebsiteCount} crawled overall)`}
-              </span>
-              <div className="pagination-controls">
-                <label>
-                  Rows
-                  <select
-                    aria-label="Rows per page"
-                    onChange={(event) => {
-                      setPageSize(Number(event.target.value));
-                      resetPage();
-                    }}
-                    value={pageSize}
-                  >
-                    {pageSizes.map((size) => (
-                      <option key={size} value={size}>
-                        {size}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <button
-                  aria-label="Previous page"
-                  className="pagination-button"
-                  disabled={visiblePage === 1}
-                  onClick={() => setCurrentPage(visiblePage - 1)}
-                  type="button"
-                >
-                  Previous
-                </button>
-                <span>
-                  {visiblePage}
-                  {displayedWebsiteCount === null ||
-                  displayedWebsiteCount === undefined
+                  websiteCount !== indexedWebsiteCount && (
+                    <span className="website-registry-crawled-total">
+                      <span
+                        aria-hidden="true"
+                        className="website-registry-crawled-dot"
+                      />
+                      {indexedWebsiteCount.toLocaleString()} crawled overall
+                    </span>
+                  )}
+              </div>
+              <div
+                aria-live="polite"
+                className="pagination-controls"
+              >
+                {isFetchingNextPage
+                  ? "Loading more websites..."
+                  : hasNextPage
                     ? ""
-                    : ` / ${Math.max(
-                        1,
-                        Math.ceil(displayedWebsiteCount / pageSize),
-                      )}`}
-                </span>
-                <button
-                  aria-label="Next page"
-                  className="pagination-button"
-                  disabled={!websitesQuery.data?.has_more}
-                  onClick={() => setCurrentPage(visiblePage + 1)}
-                  type="button"
-                >
-                  Next
-                </button>
+                    : "All websites loaded"}
               </div>
             </div>
           </>

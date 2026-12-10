@@ -891,6 +891,8 @@ export interface WebsiteCorpusWordsResponse {
   failed_website_ids: string[];
 }
 
+const WEBSITE_CORPUS_WORDS_BATCH_SIZE = 100;
+
 export interface WebsiteReclassificationBatchResult {
   eligible_count: number;
   queued_count: number;
@@ -2663,16 +2665,34 @@ export function fetchWebsiteAhrefsMetrics(
   );
 }
 
-export function getWebsiteCorpusWords(
+export async function getWebsiteCorpusWords(
   websiteIds: string[],
 ): Promise<WebsiteCorpusWordsResponse> {
-  const search = new URLSearchParams();
-  for (const websiteId of websiteIds) {
-    search.append("website_ids", websiteId);
+  const response: WebsiteCorpusWordsResponse = {
+    websites: [],
+    pending_website_ids: [],
+    failed_website_ids: [],
+  };
+  for (
+    let offset = 0;
+    offset < websiteIds.length;
+    offset += WEBSITE_CORPUS_WORDS_BATCH_SIZE
+  ) {
+    const search = new URLSearchParams();
+    for (const websiteId of websiteIds.slice(
+      offset,
+      offset + WEBSITE_CORPUS_WORDS_BATCH_SIZE,
+    )) {
+      search.append("website_ids", websiteId);
+    }
+    const batch = await request<WebsiteCorpusWordsResponse>(
+      `/websites/corpus-words?${search.toString()}`,
+    );
+    response.websites.push(...batch.websites);
+    response.pending_website_ids.push(...batch.pending_website_ids);
+    response.failed_website_ids.push(...batch.failed_website_ids);
   }
-  return request<WebsiteCorpusWordsResponse>(
-    `/websites/corpus-words?${search.toString()}`,
-  );
+  return response;
 }
 
 export function getWebsiteCorpusAnalysisJobsPage(
