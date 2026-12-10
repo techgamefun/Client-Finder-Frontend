@@ -722,6 +722,7 @@ export interface WebsiteDiscoveryKeywordAnalytics {
 }
 
 export interface WebsiteAnalyticsResponse {
+  status: "ready";
   generated_at: string;
   total_websites: number;
   crawled_websites: number;
@@ -737,6 +738,15 @@ export interface WebsiteAnalyticsResponse {
   content_keywords: WebsiteContentKeywordAnalytics;
   discovery_keywords: WebsiteDiscoveryKeywordAnalytics;
 }
+
+export interface WebsiteAnalyticsPendingResponse {
+  status: "pending";
+  retry_after_seconds: number;
+}
+
+export type WebsiteAnalyticsResult =
+  | WebsiteAnalyticsResponse
+  | WebsiteAnalyticsPendingResponse;
 
 export type WebsiteRegistrySortKey =
   | "website"
@@ -2833,8 +2843,8 @@ export function deleteExcludedDomain(domainId: string): Promise<void> {
   });
 }
 
-export function getWebsiteAnalytics(): Promise<WebsiteAnalyticsResponse> {
-  return request<WebsiteAnalyticsResponse>("/websites/analytics");
+export function getWebsiteAnalytics(): Promise<WebsiteAnalyticsResult> {
+  return request<WebsiteAnalyticsResult>("/websites/analytics");
 }
 
 export async function getWebsites(): Promise<WebsiteRecord[]> {

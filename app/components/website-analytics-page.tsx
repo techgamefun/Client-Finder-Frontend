@@ -47,8 +47,18 @@ export function WebsiteAnalyticsPage() {
     queryKey: ["website-analytics"],
     queryFn: getWebsiteAnalytics,
     staleTime: 60_000,
+    refetchInterval: (currentQuery) => {
+      const current = currentQuery.state.data;
+      if (!current) return false;
+      if (current.status === "pending") {
+        return current.retry_after_seconds * 1_000;
+      }
+      return Date.now() - Date.parse(current.generated_at) >= 5 * 60_000
+        ? 30_000
+        : false;
+    },
   });
-  const data = query.data;
+  const data = query.data?.status === "ready" ? query.data : undefined;
 
   if (query.isLoading) {
     return (
@@ -107,6 +117,19 @@ export function WebsiteAnalyticsPage() {
             Try again
           </button>
         </div>
+      ) : query.data?.status === "pending" ? (
+        <section
+          aria-live="polite"
+          className="website-analytics-empty"
+          role="status"
+        >
+          <Activity aria-hidden="true" size={24} />
+          <h2>Preparing website analytics</h2>
+          <p>
+            Analytics are being calculated in the background. This page will
+            update automatically when they are ready.
+          </p>
+        </section>
       ) : data ? (
         <>
           <section aria-label="Portfolio summary" className="website-analytics-kpis">
