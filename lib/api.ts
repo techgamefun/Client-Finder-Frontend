@@ -775,7 +775,8 @@ export type WebsiteRegistrySortKey =
 
 export interface WebsiteRegistryPageParams {
   limit: number;
-  offset: number;
+  offset?: number;
+  cursor?: string;
   search: string;
   status?: WebsiteStatus;
   group_id?: string;
@@ -813,6 +814,7 @@ export interface WebsiteRegistryPage {
   items: WebsiteRecord[];
   total_count: number | null;
   has_more: boolean;
+  next_cursor: string | null;
   indexed_count: number;
   website_count: number;
 }

@@ -1047,6 +1047,9 @@ export function WebsitesPage() {
   const [debouncedSearch, setDebouncedSearch] = useState(search);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(25);
+  const [cursorHistory, setCursorHistory] = useState<
+    (string | undefined)[]
+  >([undefined]);
   const [sort, setSort] = useState<WebsiteSort | null>(null);
   const [category, setCategory] = useState("all");
   const [discoverySource, setDiscoverySource] = useState("all");
@@ -1108,9 +1111,36 @@ export function WebsitesPage() {
   const hasPageSpeedScoreFilter = Boolean(
     minimumPageSpeedScore || maximumPageSpeedScore,
   );
+  const cursorPaginationEnabled =
+    !debouncedSearch.trim() &&
+    !sort &&
+    websiteGroupFilterId === "" &&
+    statusFilter === "all" &&
+    pageType === "all" &&
+    category === "all" &&
+    discoverySource === "all" &&
+    numericFilter(minimumMonthlyVisits) === null &&
+    numericFilter(minimumReferringDomains) === null &&
+    numericFilter(maximumGlobalRank) === null &&
+    numericFilter(minimumAhrefsDomainRating) === null &&
+    numericFilter(maximumAhrefsDomainRating) === null &&
+    !hasPageSpeedScoreFilter &&
+    hypestatCountry === "all" &&
+    backlinkCountry === "all" &&
+    audienceCountry === "all" &&
+    !serviceTypeFilter.trim() &&
+    serviceDirectionFilter === "all" &&
+    serviceCurrencyFilter === "all" &&
+    numericFilter(minimumServicePrice) === null &&
+    numericFilter(maximumServicePrice) === null;
   const registryParams: WebsiteRegistryPageParams = {
     limit: pageSize,
-    offset: (currentPage - 1) * pageSize,
+    offset: cursorPaginationEnabled
+      ? undefined
+      : (currentPage - 1) * pageSize,
+    cursor: cursorPaginationEnabled
+      ? cursorHistory[currentPage - 1]
+      : undefined,
     search: debouncedSearch.trim(),
     group_id: websiteGroupFilterId || undefined,
     status: statusFilter === "all" ? undefined : statusFilter,
@@ -1159,6 +1189,20 @@ export function WebsitesPage() {
     staleTime: 60_000,
     retry: false,
   });
+  useEffect(() => {
+    const nextCursor = websitesQuery.data?.next_cursor;
+    if (!nextCursor || !cursorPaginationEnabled) return;
+    setCursorHistory((current) => {
+      if (current[currentPage] === nextCursor) return current;
+      const next = [...current];
+      next[currentPage] = nextCursor;
+      return next;
+    });
+  }, [
+    currentPage,
+    cursorPaginationEnabled,
+    websitesQuery.data?.next_cursor,
+  ]);
   const websiteStatsQuery = useQuery({
     queryKey: ["websites", "registry-stats"],
     queryFn: getWebsiteRegistryStats,
@@ -1908,6 +1952,7 @@ export function WebsitesPage() {
 
   function resetPage() {
     setCurrentPage(1);
+    setCursorHistory([undefined]);
   }
 
   function updateDraftWebsiteFilter<K extends keyof WebsiteFilterDraft>(
