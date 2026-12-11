@@ -32428,6 +32428,120 @@ html[data-theme="dark"] .profile-seo-change-list strong.is-negative {
   justify-self: start;
 }
 
+.profile-notes {
+  display: grid;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.profile-notes form {
+  display: grid;
+  gap: 8px;
+}
+
+.profile-notes label {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.profile-notes-editor-shell {
+  overflow: hidden;
+  border: 1px solid var(--profile-divider);
+  border-radius: 8px;
+  background: var(--profile-card);
+}
+
+.profile-notes-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--profile-divider);
+  padding: 6px;
+}
+
+.profile-notes-toolbar button {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.profile-notes-toolbar button:hover,
+.profile-notes-toolbar button:focus-visible {
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  color: var(--foreground);
+}
+
+.profile-notes-toolbar button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.profile-notes-editor {
+  min-height: 120px;
+  padding: 10px 12px;
+  color: var(--foreground);
+  font: inherit;
+  line-height: 20px;
+}
+
+.profile-notes-editor:focus {
+  outline: none;
+}
+
+.profile-notes-editor p,
+.profile-notes-editor ul,
+.profile-notes-editor ol,
+.profile-notes-editor blockquote,
+.profile-notes-editor h2,
+.profile-notes-editor h3 {
+  margin: 0 0 10px;
+}
+
+.profile-notes-editor > :last-child {
+  margin-bottom: 0;
+}
+
+.profile-notes-editor h2 {
+  font-size: 20px;
+  line-height: 28px;
+}
+
+.profile-notes-editor h3 {
+  font-size: 17px;
+  line-height: 24px;
+}
+
+.profile-notes-editor blockquote {
+  border-left: 3px solid var(--profile-accent);
+  padding-left: 12px;
+  color: var(--text-secondary);
+}
+
+.profile-notes-editor a {
+  color: var(--profile-accent);
+}
+
+.profile-notes-editor pre {
+  overflow-x: auto;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--foreground) 7%, transparent);
+  padding: 10px;
+}
+
+.profile-notes-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .profile-saved-contacts-heading h3,
 .profile-saved-contacts-heading p {
   margin: 0;

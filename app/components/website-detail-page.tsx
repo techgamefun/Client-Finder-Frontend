@@ -6,17 +6,32 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertCircle,
   ArrowLeft,
+  Bold,
   Check,
   ChevronDown,
+  Code2,
   Copy,
   ExternalLink,
+  Heading2,
+  Italic,
+  Link as LinkIcon,
+  List,
+  ListOrdered,
   Mail,
   Phone,
   Plus,
+  Quote,
+  Redo2,
   RotateCw,
   Search,
+  Strikethrough,
   Trash2,
+  Underline,
+  Undo2,
 } from "lucide-react";
+import TiptapLink from "@tiptap/extension-link";
+import StarterKit from "@tiptap/starter-kit";
+import { EditorContent, useEditor } from "@tiptap/react";
 import { useEffect, useState, type FormEvent } from "react";
 import type { ReactNode } from "react";
 import {
@@ -29,6 +44,7 @@ import {
   refetchWebsiteHypeStat,
   updateWebsite,
   updateWebsiteContact,
+  updateWebsiteNotes,
 } from "@/lib/api";
 import type {
   Contact,
@@ -112,6 +128,7 @@ function WebsiteDetails({ data }: { data: WebsiteDetailResponse }) {
     ahrefs_metrics: ahrefsMetrics,
     crawl_jobs: crawlJobs,
     discovery_keywords: discoveryKeywords,
+    notes,
   } = data;
   const [websiteUrlDraft, setWebsiteUrlDraft] = useState(website.website_url);
   const settingsQuery = useQuery({
@@ -387,6 +404,12 @@ function WebsiteDetails({ data }: { data: WebsiteDetailResponse }) {
       />
 
       <WebsiteBusinessProfile onSaved={invalidateWebsite} website={website} />
+      <WebsiteNotesSection
+        key={notes ?? ""}
+        notes={notes}
+        onSaved={invalidateWebsite}
+        websiteId={website.id}
+      />
 
       <SeoOverview
         discoveryKeywords={discoveryKeywords}
@@ -1686,6 +1709,233 @@ function WebsiteBusinessProfile({
       {updateMutation.isSuccess && (
         <p className="profile-action-feedback" role="status">
           Website profile saved.
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function WebsiteNotesSection({
+  notes,
+  onSaved,
+  websiteId,
+}: {
+  notes: string | null;
+  onSaved: () => Promise<void>;
+  websiteId: string;
+}) {
+  const [draft, setDraft] = useState(notes ?? "");
+  const editor = useEditor({
+    extensions: [
+      StarterKit.configure({ link: false }),
+      TiptapLink.configure({
+        openOnClick: false,
+        HTMLAttributes: {
+          rel: "noopener noreferrer",
+          target: "_blank",
+        },
+      }),
+    ],
+    content: notes ?? "",
+    immediatelyRender: false,
+    editorProps: {
+      attributes: {
+        "aria-label": "Private website notes",
+        "aria-multiline": "true",
+        class: "profile-notes-editor",
+        role: "textbox",
+      },
+    },
+    onUpdate: ({ editor: currentEditor }) => {
+      setDraft(currentEditor.getHTML());
+    },
+  });
+
+  const updateMutation = useMutation({
+    mutationFn: () =>
+      updateWebsiteNotes(
+        websiteId,
+        editor?.getText().trim() ? draft : null,
+      ),
+    onSuccess: async (response) => {
+      setDraft(response.notes ?? "");
+      editor?.commands.setContent(response.notes ?? "", {
+        emitUpdate: false,
+      });
+      await onSaved();
+    },
+  });
+
+  return (
+    <section
+      aria-labelledby="website-notes-heading"
+      className="profile-card profile-notes"
+    >
+      <div className="profile-section-heading">
+        <h2 id="website-notes-heading">Notes</h2>
+        <span>{draft.length.toLocaleString()} / 20,000</span>
+      </div>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          updateMutation.mutate();
+        }}
+      >
+        <div className="profile-notes-editor-shell">
+          <div aria-label="Text formatting" className="profile-notes-toolbar">
+            <button
+              aria-label="Bold"
+              disabled={!editor?.can().chain().focus().toggleBold().run()}
+              onClick={() => editor?.chain().focus().toggleBold().run()}
+              title="Bold"
+              type="button"
+            >
+              <Bold aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Italic"
+              disabled={!editor?.can().chain().focus().toggleItalic().run()}
+              onClick={() => editor?.chain().focus().toggleItalic().run()}
+              title="Italic"
+              type="button"
+            >
+              <Italic aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Underline"
+              disabled={!editor?.can().chain().focus().toggleUnderline().run()}
+              onClick={() => editor?.chain().focus().toggleUnderline().run()}
+              title="Underline"
+              type="button"
+            >
+              <Underline aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Strikethrough"
+              disabled={!editor?.can().chain().focus().toggleStrike().run()}
+              onClick={() => editor?.chain().focus().toggleStrike().run()}
+              title="Strikethrough"
+              type="button"
+            >
+              <Strikethrough aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Heading"
+              disabled={!editor?.can().chain().focus().toggleHeading({ level: 2 }).run()}
+              onClick={() =>
+                editor?.chain().focus().toggleHeading({ level: 2 }).run()
+              }
+              title="Heading"
+              type="button"
+            >
+              <Heading2 aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Bulleted list"
+              disabled={!editor?.can().chain().focus().toggleBulletList().run()}
+              onClick={() => editor?.chain().focus().toggleBulletList().run()}
+              title="Bulleted list"
+              type="button"
+            >
+              <List aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Numbered list"
+              disabled={!editor?.can().chain().focus().toggleOrderedList().run()}
+              onClick={() => editor?.chain().focus().toggleOrderedList().run()}
+              title="Numbered list"
+              type="button"
+            >
+              <ListOrdered aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Block quote"
+              disabled={!editor?.can().chain().focus().toggleBlockquote().run()}
+              onClick={() => editor?.chain().focus().toggleBlockquote().run()}
+              title="Block quote"
+              type="button"
+            >
+              <Quote aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Inline code"
+              disabled={!editor?.can().chain().focus().toggleCode().run()}
+              onClick={() => editor?.chain().focus().toggleCode().run()}
+              title="Inline code"
+              type="button"
+            >
+              <Code2 aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Add link"
+              onClick={() => {
+                const href = window.prompt("Enter a link URL");
+                if (!href) return;
+                try {
+                  const url = new URL(href);
+                  if (!["http:", "https:", "mailto:"].includes(url.protocol)) {
+                    return;
+                  }
+                  editor?.chain().focus().setLink({ href }).run();
+                } catch {
+                  return;
+                }
+              }}
+              title="Add link"
+              type="button"
+            >
+              <LinkIcon aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Undo"
+              disabled={!editor?.can().chain().focus().undo().run()}
+              onClick={() => editor?.chain().focus().undo().run()}
+              title="Undo"
+              type="button"
+            >
+              <Undo2 aria-hidden="true" size={16} />
+            </button>
+            <button
+              aria-label="Redo"
+              disabled={!editor?.can().chain().focus().redo().run()}
+              onClick={() => editor?.chain().focus().redo().run()}
+              title="Redo"
+              type="button"
+            >
+              <Redo2 aria-hidden="true" size={16} />
+            </button>
+          </div>
+          <EditorContent editor={editor} />
+        </div>
+        <div className="profile-notes-actions">
+          <button
+            className="profile-button profile-button-secondary"
+            disabled={updateMutation.isPending || !draft}
+            onClick={() => {
+              editor?.commands.clearContent();
+              setDraft("");
+            }}
+            type="button"
+          >
+            Clear
+          </button>
+          <button
+            className="profile-button profile-button-primary"
+            disabled={updateMutation.isPending || draft.length > 20_000}
+            type="submit"
+          >
+            {updateMutation.isPending ? "Saving…" : "Save notes"}
+          </button>
+        </div>
+      </form>
+      {updateMutation.isError && (
+        <InlineError
+          message={`Could not save website notes: ${updateMutation.error.message}`}
+        />
+      )}
+      {updateMutation.isSuccess && (
+        <p className="profile-action-feedback" role="status">
+          Website notes saved.
         </p>
       )}
     </section>

@@ -756,6 +756,7 @@ export type WebsiteRegistrySortKey =
   | "website"
   | "tld_domain"
   | "emails"
+  | "keywords"
   | "website_type"
   | "site_topic"
   | "service"
@@ -841,6 +842,7 @@ export interface WebsiteRegistryFacets {
 
 export interface WebsiteDetailResponse {
   website: WebsiteRecord;
+  notes: string | null;
   contacts: Contact[];
   crawl: WebsiteCrawlResponse | null;
   pagespeed_scans: PageSpeedScanSummary[];
@@ -877,6 +879,10 @@ export interface WebsiteHypeStatProfile {
   error: string | null;
   checked_at: string | null;
   fetched_at: string | null;
+}
+
+export interface WebsiteNotesResponse {
+  notes: string | null;
 }
 
 export interface WebsiteCorpusWordStat {
@@ -2617,6 +2623,19 @@ export function getWebsiteDetail(
   websiteId: string,
 ): Promise<WebsiteDetailResponse> {
   return request<WebsiteDetailResponse>(`/websites/${websiteId}`);
+}
+
+export function updateWebsiteNotes(
+  websiteId: string,
+  notes: string | null,
+): Promise<WebsiteNotesResponse> {
+  return request<WebsiteNotesResponse>(
+    `/websites/${encodeURIComponent(websiteId)}/notes`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ notes }),
+    },
+  );
 }
 
 export function getWebsiteContacts(websiteId: string): Promise<Contact[]> {

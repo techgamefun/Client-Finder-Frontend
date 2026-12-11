@@ -193,6 +193,7 @@ const websiteSortOptions: { key: WebsiteRegistrySortKey; label: string }[] = [
   { key: "website", label: "Website" },
   { key: "tld_domain", label: "Top-Level Domain" },
   { key: "emails", label: "Emails" },
+  { key: "keywords", label: "Keywords" },
   { key: "website_type", label: "Website type" },
   { key: "site_topic", label: "Site topic" },
   { key: "service", label: "Service" },
@@ -3520,7 +3521,13 @@ export function WebsitesPage() {
                     <th data-column="outreach_from" scope="col">
                       Outreach from
                     </th>
-                    <th data-column="keywords" scope="col">Keywords</th>
+                    <SortableHeader
+                      column="keywords"
+                      label="Keywords"
+                      onSort={toggleSort}
+                      sort={sort}
+                      sortKey="keywords"
+                    />
                     <SortableHeader
                       column="website_type"
                       label="Website type"
