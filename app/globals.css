@@ -11445,7 +11445,7 @@ td {
 
 .website-filter-select-popover {
   position: fixed;
-  z-index: 20;
+  z-index: 110;
   display: flex;
   min-width: 180px;
   flex-direction: column;
@@ -12561,7 +12561,7 @@ td {
   }
 
   .website-registry-toolbar {
-    grid-template-columns: minmax(0, 1fr) 36px 92px 36px;
+    grid-template-columns: minmax(0, 1fr) 36px 132px 36px;
     grid-template-rows: auto auto auto;
     gap: 6px;
     padding: 8px;
@@ -12609,27 +12609,15 @@ td {
     gap: 5px;
   }
 
-  .website-mobile-sort-control label {
-    display: contents;
+  .website-mobile-sort-control .website-filter-select {
+    width: 132px;
     min-width: 0;
-    align-items: center;
-    gap: 5px;
-    color: var(--text-secondary);
-    font-size: 10px;
-    font-weight: 600;
   }
 
-  .website-mobile-sort-control select {
-    width: 92px;
-    min-width: 0;
+  .website-mobile-sort-control .website-filter-select-trigger {
     height: 36px;
-    border: 1px solid var(--line);
-    border-radius: 8px;
-    background: var(--input-surface);
-    padding: 0 7px;
-    color: var(--foreground);
+    padding: 0 8px;
     font-size: 10px;
-    text-overflow: ellipsis;
   }
 
   .website-mobile-sort-direction {
@@ -12879,6 +12867,10 @@ td {
   display: inline-flex;
   flex: 0 0 auto;
   align-items: center;
+}
+
+.website-mobile-row-actions {
+  display: none;
 }
 
 .website-row-actions-menu.is-open {
@@ -16341,16 +16333,9 @@ td:last-child {
     justify-content: stretch;
   }
 
-  .website-mobile-sort-control label {
-    display: contents;
-  }
-
-  .website-mobile-sort-control label > span {
-    display: none;
-  }
-
-  .website-mobile-sort-control select {
-    width: 100%;
+  .website-mobile-sort-control .website-filter-select {
+    width: auto;
+    flex: 1 1 auto;
   }
 
   .website-registry-toolbar .select-filter select {
@@ -16549,56 +16534,12 @@ td:last-child {
   }
 
   .website-table-scroll tbody tr > td.website-row-number {
-    position: static;
-    z-index: 42;
-    display: flex;
-    width: 36px;
-    grid-column: 4;
-    grid-row: 1;
-    min-height: 36px;
-    flex-direction: row;
-    align-items: center;
-    justify-content: center;
-    border-top: 0;
-    border: 0;
-    background: transparent;
-    padding: 0;
+    display: none;
   }
 
   .website-table-scroll tbody tr > td.website-row-number,
   .website-table-scroll tbody tr > td:nth-child(2) {
     isolation: auto;
-  }
-
-  .website-table-scroll tbody tr > td.website-row-number .website-selection-row {
-    display: grid;
-    width: 36px;
-    grid-template-columns: 22px;
-    grid-template-rows: 22px 18px;
-    gap: 2px;
-    justify-content: center;
-    justify-items: center;
-  }
-
-  .website-table-scroll tbody tr > td.website-row-number input[type="checkbox"] {
-    display: none;
-  }
-
-  .website-table-scroll tbody tr > td.website-row-number
-    .website-selection-row > span:not(.website-row-actions-menu) {
-    display: none;
-    color: var(--muted);
-    font-size: 9px;
-    font-variant-numeric: tabular-nums;
-    line-height: 18px;
-  }
-
-  .website-table-scroll tbody tr > td.website-row-number
-    .website-row-actions-menu {
-    position: relative;
-    z-index: 42;
-    top: auto;
-    right: auto;
   }
 
   .website-row-actions-trigger {
@@ -16627,7 +16568,7 @@ td:last-child {
     min-width: 0;
     max-width: none;
     min-height: 44px;
-    grid-column: 1 / 4;
+    grid-column: 1 / -1;
     grid-row: 1;
     border: 0;
     box-shadow: none;
@@ -16669,11 +16610,19 @@ td:last-child {
     display: grid;
     width: 100%;
     max-width: none;
-    grid-template-columns: 40px 20px minmax(0, 1fr);
+    grid-template-columns: 40px 14px minmax(0, 1fr);
     grid-template-rows: 24px 18px;
     align-items: center;
-    gap: 2px 10px;
+    gap: 2px 6px;
     overflow: visible;
+  }
+
+  .website-mobile-row-actions {
+    display: flex;
+    grid-column: 4;
+    grid-row: 1 / 3;
+    align-self: center;
+    justify-self: end;
   }
 
   .website-mobile-row-number {
@@ -16720,7 +16669,7 @@ td:last-child {
     overflow-wrap: anywhere;
     overflow: hidden;
     font-size: 15px;
-    font-weight: 600;
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
   }

@@ -527,24 +527,27 @@ function WebsiteFilterSelect({
       );
       const leftBound = dialogBounds?.left ?? 0;
       const rightBound = dialogBounds?.right ?? window.innerWidth;
+      const isMobileSortControl =
+        triggerRef.current?.closest(".website-mobile-sort-control") !== null;
       const spaceBelow = bottomBound - triggerBounds.bottom - 8;
       const spaceAbove = triggerBounds.top - topBound - 8;
       const opensAbove = spaceBelow < 260 && spaceAbove > spaceBelow;
       const availableSpace = opensAbove ? spaceAbove : spaceBelow;
       const maxHeight = Math.max(96, Math.min(320, availableSpace));
-      const width = Math.min(
-        triggerBounds.width,
-        rightBound - leftBound - 24,
-      );
+      const width = isMobileSortControl
+        ? Math.min(240, rightBound - leftBound - 24)
+        : Math.min(triggerBounds.width, rightBound - leftBound - 24);
 
       setMenuPosition({
         top: opensAbove
           ? Math.max(topBound + 8, triggerBounds.top - maxHeight - 8)
           : triggerBounds.bottom + 8,
-        left: Math.max(
-          leftBound + 12,
-          Math.min(triggerBounds.left, rightBound - width - 12),
-        ),
+        left: isMobileSortControl
+          ? Math.max(leftBound + 12, rightBound - width - 12)
+          : Math.max(
+              leftBound + 12,
+              Math.min(triggerBounds.left, rightBound - width - 12),
+            ),
         width,
         maxHeight,
       });
@@ -1008,6 +1011,9 @@ export function WebsitesPage() {
   const enrichmentDialogRef = useRef<HTMLDialogElement>(null);
   const [enrichmentMenuOpen, setEnrichmentMenuOpen] = useState(false);
   const [crawlDialogOpen, setCrawlDialogOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean | null>(
+    null,
+  );
   const [websiteGroupMode, setWebsiteGroupMode] = useState<
     "existing" | "create"
   >("create");
@@ -1045,6 +1051,14 @@ export function WebsitesPage() {
     },
     [],
   );
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 650px)");
+    const updateViewport = () => setIsMobileViewport(mediaQuery.matches);
+    updateViewport();
+    mediaQuery.addEventListener("change", updateViewport);
+    return () => mediaQuery.removeEventListener("change", updateViewport);
+  }, []);
 
   useEffect(() => {
     if (!shouldOpenCrawlDialog) return;
@@ -1610,7 +1624,8 @@ export function WebsitesPage() {
       visibleCrawlTimestamps,
     ],
     queryFn: () => getWebsiteCorpusWords(visibleWebsiteIds),
-    enabled: visibleWebsiteIds.length > 0,
+    enabled:
+      isMobileViewport === false && visibleWebsiteIds.length > 0,
     staleTime: 5 * 60_000,
     retry: false,
     refetchInterval: (query) =>
@@ -2962,36 +2977,33 @@ export function WebsitesPage() {
             </div>
           </dialog>
           <div className="website-mobile-sort-control">
-            <label>
-              <span>Sort</span>
-              <select
-                aria-label="Sort websites by"
-                onChange={(event) => {
-                  const key = websiteSortOptions.find(
-                    (option) => option.key === event.target.value,
-                  )?.key;
-                  setSort((current) =>
-                    key
-                      ? {
-                          key,
-                          direction:
-                            current?.key === key
-                              ? current.direction
-                              : "ascending",
-                        }
-                      : null,
-                  );
-                }}
-                value={sort?.key ?? ""}
-              >
-                <option value="">Default order</option>
-                {websiteSortOptions.map(({ key, label }) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <WebsiteFilterSelect
+              label="Sort websites by"
+              onChange={(value) => {
+                const key = websiteSortOptions.find(
+                  (option) => option.key === value,
+                )?.key;
+                setSort((current) =>
+                  key
+                    ? {
+                        key,
+                        direction:
+                          current?.key === key
+                            ? current.direction
+                            : "ascending",
+                      }
+                    : null,
+                );
+              }}
+              options={[
+                { value: "", label: "Default order" },
+                ...websiteSortOptions.map(({ key, label }) => ({
+                  value: key,
+                  label,
+                })),
+              ]}
+              value={sort?.key ?? ""}
+            />
             <button
               aria-label={
                 sort
@@ -3649,19 +3661,6 @@ export function WebsitesPage() {
                           <span>
                             {index + 1}
                           </span>
-                          <WebsiteRowActionsMenu
-                            disabled={
-                              excludeSelectedWebsitesMutation.isPending ||
-                              reindexWebsiteMutation.isPending
-                            }
-                            onExclude={() =>
-                              openSingleExcludeConfirmation(website)
-                            }
-                            onReindex={() =>
-                              reindexWebsiteMutation.mutate(website)
-                            }
-                            website={website}
-                          />
                         </span>
                       </td>
                       <td className="website-url-cell" data-label="Website">
@@ -3721,6 +3720,21 @@ export function WebsitesPage() {
                           >
                             <span aria-hidden="true">↗</span>
                           </a>
+                          <span className="website-mobile-row-actions">
+                            <WebsiteRowActionsMenu
+                              disabled={
+                                excludeSelectedWebsitesMutation.isPending ||
+                                reindexWebsiteMutation.isPending
+                              }
+                              onExclude={() =>
+                                openSingleExcludeConfirmation(website)
+                              }
+                              onReindex={() =>
+                                reindexWebsiteMutation.mutate(website)
+                              }
+                              website={website}
+                            />
+                          </span>
                         </span>
                       </td>
                       <td
