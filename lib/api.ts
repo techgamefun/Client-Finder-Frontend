@@ -589,6 +589,7 @@ export interface WebsiteRecord {
   id: string;
   website_url: string;
   domain: string;
+  tld_domain: string;
   emails: string[];
   phones: string[];
   services: WebsiteService[];
@@ -636,6 +637,9 @@ export interface WebsiteRecord {
     domains: number;
   }[];
   hypestat_audience_countries: string[];
+  corpus_words: WebsiteCorpusWordStat[];
+  corpus_status: "ready" | "pending" | "failed" | "unavailable";
+  corpus_computed_at: string | null;
 }
 
 export type WebsiteServiceDirection = "offers" | "seeks";
@@ -750,6 +754,7 @@ export type WebsiteAnalyticsResult =
 
 export type WebsiteRegistrySortKey =
   | "website"
+  | "tld_domain"
   | "emails"
   | "website_type"
   | "site_topic"
@@ -783,6 +788,7 @@ export interface WebsiteRegistryPageParams {
   page_type?: string;
   category?: string;
   discovery_source?: string;
+  tld_domain?: string;
   minimum_monthly_visits?: number;
   minimum_referring_domains?: number;
   maximum_global_rank?: number;
@@ -827,6 +833,7 @@ export interface WebsiteRegistryStats {
 export interface WebsiteRegistryFacets {
   categories: string[];
   discovery_sources: string[];
+  tld_domains: string[];
   hypestat_countries: string[];
   backlink_countries: string[];
   audience_countries: string[];

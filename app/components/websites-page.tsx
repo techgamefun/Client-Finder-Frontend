@@ -39,7 +39,6 @@ import {
   fetchMissingWebsiteHypeStatProfiles,
   fetchMissingWebsitePageSpeedScans,
   getAuthSession,
-  getWebsiteCorpusWords,
   getWebsiteEnrichmentCounts,
   getWebsiteRegistryFacets,
   getWebsiteRegistryPage,
@@ -192,6 +191,7 @@ const pageSpeedSortOptions: {
 ];
 const websiteSortOptions: { key: WebsiteRegistrySortKey; label: string }[] = [
   { key: "website", label: "Website" },
+  { key: "tld_domain", label: "Top-Level Domain" },
   { key: "emails", label: "Emails" },
   { key: "website_type", label: "Website type" },
   { key: "site_topic", label: "Site topic" },
@@ -291,6 +291,7 @@ type WebsiteFilterDraft = {
   statusFilter: WebsiteStatus | "all";
   category: string;
   discoverySource: string;
+  tldDomain: string;
   minimumMonthlyVisits: string;
   minimumReferringDomains: string;
   maximumGlobalRank: string;
@@ -317,6 +318,7 @@ const defaultWebsiteFilterDraft: WebsiteFilterDraft = {
   statusFilter: "all",
   category: "all",
   discoverySource: "all",
+  tldDomain: "all",
   minimumMonthlyVisits: "",
   minimumReferringDomains: "",
   maximumGlobalRank: "",
@@ -1011,9 +1013,6 @@ export function WebsitesPage() {
   const enrichmentDialogRef = useRef<HTMLDialogElement>(null);
   const [enrichmentMenuOpen, setEnrichmentMenuOpen] = useState(false);
   const [crawlDialogOpen, setCrawlDialogOpen] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean | null>(
-    null,
-  );
   const [websiteGroupMode, setWebsiteGroupMode] = useState<
     "existing" | "create"
   >("create");
@@ -1053,14 +1052,6 @@ export function WebsitesPage() {
   );
 
   useEffect(() => {
-    const mediaQuery = window.matchMedia("(max-width: 650px)");
-    const updateViewport = () => setIsMobileViewport(mediaQuery.matches);
-    updateViewport();
-    mediaQuery.addEventListener("change", updateViewport);
-    return () => mediaQuery.removeEventListener("change", updateViewport);
-  }, []);
-
-  useEffect(() => {
     if (!shouldOpenCrawlDialog) return;
     window.requestAnimationFrame(() => setCrawlDialogOpen(true));
     router.replace("/websites", { scroll: false });
@@ -1071,6 +1062,7 @@ export function WebsitesPage() {
   const [sort, setSort] = useState<WebsiteSort | null>(null);
   const [category, setCategory] = useState("all");
   const [discoverySource, setDiscoverySource] = useState("all");
+  const [tldDomain, setTldDomain] = useState("all");
   const [pageType, setPageType] = useState("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(true);
@@ -1137,6 +1129,7 @@ export function WebsitesPage() {
     pageType === "all" &&
     category === "all" &&
     discoverySource === "all" &&
+    tldDomain === "all" &&
     numericFilter(minimumMonthlyVisits) === null &&
     numericFilter(minimumReferringDomains) === null &&
     numericFilter(maximumGlobalRank) === null &&
@@ -1160,6 +1153,7 @@ export function WebsitesPage() {
     category: category === "all" ? undefined : category,
     discovery_source:
       discoverySource === "all" ? undefined : discoverySource,
+    tld_domain: tldDomain === "all" ? undefined : tldDomain,
     minimum_monthly_visits: numericFilter(minimumMonthlyVisits) ?? undefined,
     minimum_referring_domains:
       numericFilter(minimumReferringDomains) ?? undefined,
@@ -1220,6 +1214,14 @@ export function WebsitesPage() {
     enabled: authSessionQuery.isSuccess,
     staleTime: 60_000,
     retry: false,
+    refetchInterval: (query) =>
+      query.state.data?.pages.some((page) =>
+        page.items.some(
+          (website) => website.corpus_status === "pending",
+        ),
+      )
+        ? 15_000
+        : false,
   });
   const {
     fetchNextPage,
@@ -1613,39 +1615,9 @@ export function WebsitesPage() {
   ];
   const pageWebsites =
     websitesQuery.data?.pages.flatMap((page) => page.items) ?? [];
-  const visibleWebsiteIds = pageWebsites.map((website) => website.id);
-  const visibleCrawlTimestamps = pageWebsites.map(
-    (website) => website.crawled_at,
-  );
-  const corpusWordsQuery = useQuery({
-    queryKey: [
-      "website-corpus-words",
-      visibleWebsiteIds,
-      visibleCrawlTimestamps,
-    ],
-    queryFn: () => getWebsiteCorpusWords(visibleWebsiteIds),
-    enabled:
-      isMobileViewport === false && visibleWebsiteIds.length > 0,
-    staleTime: 5 * 60_000,
-    retry: false,
-    refetchInterval: (query) =>
-      (query.state.data?.pending_website_ids.length ?? 0) > 0
-        ? 15_000
-        : false,
-  });
-  const corpusWordsByWebsite = new Map(
-    (corpusWordsQuery.data?.websites ?? []).map(
-      (analysis) => [analysis.website_id, analysis] as const,
-    ),
-  );
-  const pendingKeywordWebsiteIds = new Set(
-    corpusWordsQuery.data?.pending_website_ids ?? [],
-  );
-  const failedKeywordWebsiteIds = new Set(
-    corpusWordsQuery.data?.failed_website_ids ?? [],
-  );
   const categories = facetsQuery.data?.categories ?? [];
   const discoverySources = facetsQuery.data?.discovery_sources ?? [];
+  const tldDomains = facetsQuery.data?.tld_domains ?? [];
   const hypestatCountries = facetsQuery.data?.hypestat_countries ?? [];
   const backlinkCountries = facetsQuery.data?.backlink_countries ?? [];
   const audienceCountries = facetsQuery.data?.audience_countries ?? [];
@@ -1677,6 +1649,10 @@ export function WebsitesPage() {
       value,
       label: formatDiscoverySource(value),
     })),
+  ];
+  const tldDomainOptions = [
+    { value: "all", label: "Any TLD" },
+    ...tldDomains.map((value) => ({ value, label: `.${value}` })),
   ];
   const getCountryOptions = (values: string[]) => [
     { value: "all", label: "Any country" },
@@ -1735,7 +1711,7 @@ export function WebsitesPage() {
     [minimumServicePrice, maximumServicePrice].filter(Boolean).length;
   const activeFilterCount =
     activeAdvancedFilterCount +
-    [pageType, statusFilter, category, discoverySource].filter(
+    [pageType, statusFilter, category, discoverySource, tldDomain].filter(
       (value) => value !== "all",
     ).length +
     (search.trim() ? 1 : 0);
@@ -1768,6 +1744,7 @@ export function WebsitesPage() {
       draftWebsiteFilters.statusFilter,
       draftWebsiteFilters.category,
       draftWebsiteFilters.discoverySource,
+      draftWebsiteFilters.tldDomain,
     ].filter((value) => value !== "all").length;
 
   function updateWebsiteField(websiteId: string, input: WebsiteUpdateInput) {
@@ -1965,6 +1942,7 @@ export function WebsitesPage() {
       statusFilter,
       category,
       discoverySource,
+      tldDomain,
       minimumMonthlyVisits,
       minimumReferringDomains,
       maximumGlobalRank,
@@ -2028,6 +2006,7 @@ export function WebsitesPage() {
     setStatusFilter(draftWebsiteFilters.statusFilter);
     setCategory(draftWebsiteFilters.category);
     setDiscoverySource(draftWebsiteFilters.discoverySource);
+    setTldDomain(draftWebsiteFilters.tldDomain);
     setMinimumMonthlyVisits(draftWebsiteFilters.minimumMonthlyVisits);
     setMinimumReferringDomains(draftWebsiteFilters.minimumReferringDomains);
     setMaximumGlobalRank(draftWebsiteFilters.maximumGlobalRank);
@@ -2570,6 +2549,19 @@ export function WebsitesPage() {
                       value={draftWebsiteFilters.discoverySource}
                     />
                   </label>
+                  <label className="website-filter-field">
+                    <span className="website-filter-field-label">
+                      Top-Level Domain
+                    </span>
+                    <WebsiteFilterSelect
+                      label="Top-Level Domain"
+                      onChange={(value) =>
+                        updateDraftWebsiteFilter("tldDomain", value)
+                      }
+                      options={tldDomainOptions}
+                      value={draftWebsiteFilters.tldDomain}
+                    />
+                  </label>
                   <label className="website-filter-field website-filter-help-field">
                     <span className="website-filter-field-label">
                       Min. monthly visits
@@ -3036,6 +3028,14 @@ export function WebsitesPage() {
             </button>
           </div>
           <div className="website-registry-actions">
+            <button
+              className="button button-primary website-add-button"
+              onClick={() => setCrawlDialogOpen(true)}
+              type="button"
+            >
+              <Plus aria-hidden="true" size={15} strokeWidth={2} />
+              <span>Add websites</span>
+            </button>
             <details className="website-columns-menu">
               <summary>
                 <Columns3 aria-hidden="true" size={15} strokeWidth={1.8} />
@@ -3379,19 +3379,6 @@ export function WebsitesPage() {
               ` ${reclassifyAllMutation.data.already_queued_count} already queued.`}
             {reclassifyAllMutation.data.skipped_count > 0 &&
               ` Skipped ${reclassifyAllMutation.data.skipped_count} because saved crawl data was missing.`}
-          </div>
-        )}
-        {corpusWordsQuery.isError && (
-          <div className="alert alert-error" role="alert">
-            Could not load per-website keywords:{" "}
-            {corpusWordsQuery.error.message}{" "}
-            <button
-              className="button button-secondary"
-              onClick={() => void corpusWordsQuery.refetch()}
-              type="button"
-            >
-              Retry analysis
-            </button>
           </div>
         )}
         {websiteStatsQuery.isError && (
@@ -3867,51 +3854,54 @@ export function WebsitesPage() {
                         data-column="keywords"
                         data-label="Keywords"
                         data-has-value={
-                          (corpusWordsByWebsite.get(website.id)?.words.length ??
-                            0) > 0
+                          website.corpus_words.length > 0
                         }
                       >
                         <div
                           aria-label={`Corpus keywords for ${website.domain}`}
                           className="website-row-keywords"
                         >
-                          {corpusWordsQuery.isLoading ? (
-                            <span className="website-row-keywords-empty">
-                              Analyzing…
-                            </span>
-                          ) : !corpusWordsByWebsite.has(website.id) ? (
+                          {website.corpus_status === "pending" ? (
                             <Link
                               className="website-row-keywords-empty"
                               href="/jobs?tab=keywords"
                             >
-                              {failedKeywordWebsiteIds.has(website.id)
-                                ? "Keyword generation failed · View queue"
-                                : pendingKeywordWebsiteIds.has(website.id)
-                                  ? "Generating keywords · View queue"
-                                  : "Keywords unavailable · View queue"}
+                              Generating keywords · View queue
                             </Link>
-                          ) : (corpusWordsByWebsite.get(website.id)?.words
-                              .length ?? 0) > 0 ? (
-                            corpusWordsByWebsite.get(website.id)?.words
-                              .slice(0, 5)
-                              .map((stat) => (
-                                <span
-                                  className="website-keyword-chip"
-                                  key={stat.word}
-                                  title={`Analysis score: ${stat.score.toFixed(2)}${stat.is_phrase ? " · phrase" : ""}`}
-                                >
-                                  {stat.word}
-                                  {stat.is_phrase && (
-                                    <small className="website-keyword-phrase">
-                                      phrase
-                                    </small>
-                                  )}
-                                </span>
-                              ))
-                          ) : (
+                          ) : website.corpus_status === "failed" ? (
+                            <Link
+                              className="website-row-keywords-empty"
+                              href="/jobs?tab=keywords"
+                            >
+                              Keyword generation failed · View queue
+                            </Link>
+                          ) : website.corpus_status === "ready" &&
+                            website.corpus_words.length > 0 ? (
+                            website.corpus_words.slice(0, 5).map((stat) => (
+                              <span
+                                className="website-keyword-chip"
+                                key={stat.word}
+                                title={`Analysis score: ${stat.score.toFixed(2)}${stat.is_phrase ? " · phrase" : ""}`}
+                              >
+                                {stat.word}
+                                {stat.is_phrase && (
+                                  <small className="website-keyword-phrase">
+                                    phrase
+                                  </small>
+                                )}
+                              </span>
+                            ))
+                          ) : website.corpus_status === "ready" ? (
                             <span className="website-row-keywords-empty">
                               No keywords found
                             </span>
+                          ) : (
+                            <Link
+                              className="website-row-keywords-empty"
+                              href="/jobs?tab=keywords"
+                            >
+                              Keywords unavailable · View queue
+                            </Link>
                           )}
                         </div>
                       </td>
