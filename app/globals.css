@@ -11089,6 +11089,10 @@ td {
   font-size: 9px;
 }
 
+.website-mobile-row-number {
+  display: none;
+}
+
 .website-keyword-chip {
   display: inline-flex;
   align-items: center;
@@ -12414,10 +12418,6 @@ td {
 .website-bulk-exclude-button:disabled {
   cursor: not-allowed;
   opacity: 0.58;
-}
-
-.website-mobile-card-toggle {
-  display: none;
 }
 
 @media (max-width: 850px) {
@@ -16476,7 +16476,7 @@ td:last-child {
   .website-table-scroll tbody tr {
     display: grid;
     min-width: 0;
-    grid-template-columns: 36px 40px minmax(0, 1fr) 44px 44px;
+    grid-template-columns: 40px 20px minmax(0, 1fr) 36px;
     align-items: center;
     gap: 10px;
     position: relative;
@@ -16489,13 +16489,32 @@ td:last-child {
     font-family: Inter, Arial, Helvetica, sans-serif;
   }
 
-  .website-table-scroll tbody tr:has(input[type="checkbox"]:checked) {
-    border-color: var(--brand-primary);
-    background: color-mix(
-      in srgb,
-      var(--brand-primary) 8%,
-      var(--surface)
-    );
+  .website-table-scroll tbody tr.website-mobile-card.is-selected {
+    background: var(--surface);
+    box-shadow: inset 3px 0 0 var(--brand-primary);
+  }
+
+  .website-table-scroll tbody tr.website-mobile-card.is-selected
+    > td {
+    background: transparent;
+  }
+
+  .website-table-scroll tbody tr.website-infinite-loading-row {
+    display: block;
+    width: 100%;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    padding: 0;
+  }
+
+  .website-table-scroll tbody tr.website-infinite-loading-row > td {
+    display: block;
+    width: 100%;
+    min-height: 58px;
+    border: 0;
+    padding: 0;
   }
 
   .website-table-scroll tbody tr > td:nth-child(n) {
@@ -16534,9 +16553,9 @@ td:last-child {
     z-index: 42;
     display: flex;
     width: 36px;
-    grid-column: 1;
+    grid-column: 4;
     grid-row: 1;
-    min-height: 44px;
+    min-height: 36px;
     flex-direction: row;
     align-items: center;
     justify-content: center;
@@ -16562,29 +16581,12 @@ td:last-child {
   }
 
   .website-table-scroll tbody tr > td.website-row-number input[type="checkbox"] {
-    width: 22px;
-    height: 22px;
-    margin: 0;
-    appearance: none;
-    border: 1.5px solid var(--muted);
-    border-radius: 7px;
-    background: var(--surface);
-    cursor: pointer;
-  }
-
-  .website-table-scroll tbody tr > td.website-row-number
-    input[type="checkbox"]:checked {
-    border-color: var(--brand-primary);
-    background-color: var(--brand-primary);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.2l2.8 2.8 6.2-6.2' fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
-    background-position: center;
-    background-repeat: no-repeat;
-    background-size: 16px;
+    display: none;
   }
 
   .website-table-scroll tbody tr > td.website-row-number
     .website-selection-row > span:not(.website-row-actions-menu) {
-    display: block;
+    display: none;
     color: var(--muted);
     font-size: 9px;
     font-variant-numeric: tabular-nums;
@@ -16593,11 +16595,10 @@ td:last-child {
 
   .website-table-scroll tbody tr > td.website-row-number
     .website-row-actions-menu {
-    position: absolute;
+    position: relative;
     z-index: 42;
-    top: 50%;
-    right: 8px;
-    transform: translateY(-50%);
+    top: auto;
+    right: auto;
   }
 
   .website-row-actions-trigger {
@@ -16613,37 +16614,10 @@ td:last-child {
     background: var(--surface-subtle);
   }
 
-  .website-mobile-card-toggle {
-    display: inline-flex;
-    width: 48px;
-    min-height: 32px;
-    align-items: center;
-    justify-content: center;
-    gap: 5px;
-    border: 1px solid var(--line);
-    border-radius: 10px;
-    background: var(--surface);
-    padding: 0;
-    color: var(--foreground);
-    cursor: pointer;
-    font-size: 10px;
-    font-weight: 600;
-    position: absolute;
-    z-index: 42;
-    top: 50%;
-    right: 44px;
-    transform: translateY(-50%);
-  }
-
-  .website-mobile-card-toggle span {
-    display: inline;
-    width: auto;
-    height: auto;
-    background: transparent;
-    color: var(--brand-primary);
-    font-size: 14px;
-    font-weight: 700;
-    line-height: 1;
+  .website-row-actions-options {
+    right: 0;
+    left: auto;
+    width: min(142px, calc(100vw - 32px));
   }
 
   .website-table-scroll tbody tr > td:nth-child(2) {
@@ -16653,7 +16627,7 @@ td:last-child {
     min-width: 0;
     max-width: none;
     min-height: 44px;
-    grid-column: 2 / 5;
+    grid-column: 1 / 4;
     grid-row: 1;
     border: 0;
     box-shadow: none;
@@ -16668,19 +16642,9 @@ td:last-child {
     max-width: 100%;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     > td[data-column] {
     display: none;
-  }
-
-  .website-table-scroll tbody tr.website-mobile-card.is-expanded
-    > td[data-column][data-has-value="false"] {
-    display: none;
-  }
-
-  .website-table-scroll tbody tr.website-mobile-card.is-expanded
-    > td[data-column][data-has-value="true"] {
-    grid-column: 1 / -1;
   }
 
   .website-table-scroll tbody tr:hover > td {
@@ -16705,11 +16669,23 @@ td:last-child {
     display: grid;
     width: 100%;
     max-width: none;
-    grid-template-columns: 40px minmax(0, 1fr);
+    grid-template-columns: 40px 20px minmax(0, 1fr);
     grid-template-rows: 24px 18px;
     align-items: center;
     gap: 2px 10px;
     overflow: visible;
+  }
+
+  .website-mobile-row-number {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    align-self: center;
+    color: var(--muted);
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+    font-weight: 650;
+    text-align: left;
   }
 
   .website-domain-links > .website-favicon-badge {
@@ -16737,7 +16713,7 @@ td:last-child {
   }
 
   .website-url-cell .website-domain-link {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 1;
     min-height: 24px;
     align-content: center;
@@ -16750,7 +16726,7 @@ td:last-child {
   }
 
   .website-url-cell .website-status-menu {
-    grid-column: 2;
+    grid-column: 3;
     grid-row: 2;
     justify-self: start;
     align-self: start;
@@ -16830,25 +16806,25 @@ td:last-child {
     letter-spacing: 0.045em;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     > td[data-column="website_type"]::before,
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     > td[data-column="hypestat_monthly_visits"]::before {
     margin-bottom: 1px;
     font-size: 7px;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     > td[data-column="website_type"] {
     justify-content: flex-start;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     .website-type-recompute-control {
     width: 100%;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     .website-review-select {
     min-height: 26px;
     border: 0;
@@ -16858,12 +16834,12 @@ td:last-child {
     font-size: 10px;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     .website-recompute-button {
     display: none;
   }
 
-  .website-table-scroll tbody tr.website-mobile-card:not(.is-expanded)
+  .website-table-scroll tbody tr.website-mobile-card
     > td[data-column="hypestat_monthly_visits"] {
     align-items: flex-start;
     font-size: 11px;

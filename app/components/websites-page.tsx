@@ -1030,9 +1030,6 @@ export function WebsitesPage() {
     new Map(),
   );
   const [bulkStatus, setBulkStatus] = useState<WebsiteStatus | "">("");
-  const [expandedWebsiteIds, setExpandedWebsiteIds] = useState<Set<string>>(
-    () => new Set(),
-  );
   const [expandedPhoneWebsiteIds, setExpandedPhoneWebsiteIds] = useState<
     Set<string>
   >(() => new Set());
@@ -3631,11 +3628,7 @@ export function WebsitesPage() {
                 <tbody>
                   {pageWebsites.map((website, index) => (
                     <tr
-                      className={
-                        expandedWebsiteIds.has(website.id)
-                          ? "website-mobile-card is-expanded"
-                          : "website-mobile-card"
-                      }
+                      className={`website-mobile-card${selectedWebsiteIds.has(website.id) ? " is-selected" : ""}`}
                       key={website.id}
                     >
                       <td className="website-row-number">
@@ -3669,36 +3662,16 @@ export function WebsitesPage() {
                             }
                             website={website}
                           />
-                          <button
-                            aria-expanded={expandedWebsiteIds.has(website.id)}
-                            aria-label={
-                              expandedWebsiteIds.has(website.id)
-                                ? `Collapse details for ${website.domain}`
-                                : `Expand details for ${website.domain}`
-                            }
-                            className="website-mobile-card-toggle"
-                            onClick={() =>
-                              setExpandedWebsiteIds((current) => {
-                                const next = new Set(current);
-                                if (next.has(website.id)) {
-                                  next.delete(website.id);
-                                } else {
-                                  next.add(website.id);
-                                }
-                                return next;
-                              })
-                            }
-                            type="button"
-                          >
-                            {expandedWebsiteIds.has(website.id) ? "Less" : "More"}
-                            <span aria-hidden="true">
-                              {expandedWebsiteIds.has(website.id) ? "−" : "+"}
-                            </span>
-                          </button>
                         </span>
                       </td>
                       <td className="website-url-cell" data-label="Website">
                         <span className="website-domain-links">
+                          <span
+                            aria-hidden="true"
+                            className="website-mobile-row-number"
+                          >
+                            {index + 1}
+                          </span>
                           <span
                             aria-hidden="true"
                             className="website-favicon-badge"
