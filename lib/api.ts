@@ -614,6 +614,9 @@ export interface WebsiteRecord {
     | null;
   category: string | null;
   page_type: WebsitePageType | null;
+  content_rating: ContentRating | null;
+  content_tags: ContentTag[];
+  content_classification_manual: boolean;
   site_topic: string[];
   language: string | null;
   status: WebsiteStatus;
@@ -758,6 +761,8 @@ export type WebsiteRegistrySortKey =
   | "emails"
   | "keywords"
   | "website_type"
+  | "content_rating"
+  | "content_tags"
   | "site_topic"
   | "service"
   | "service_price"
@@ -787,6 +792,8 @@ export interface WebsiteRegistryPageParams {
   status?: WebsiteStatus;
   group_id?: string;
   page_type?: string;
+  content_rating?: ContentRating;
+  content_tags?: ContentTag[];
   category?: string;
   discovery_source?: string;
   tld_domain?: string;
@@ -833,6 +840,7 @@ export interface WebsiteRegistryStats {
 
 export interface WebsiteRegistryFacets {
   categories: string[];
+  content_tags: ContentTag[];
   discovery_sources: string[];
   tld_domains: string[];
   hypestat_countries: string[];
@@ -988,6 +996,28 @@ export type WebsitePageType =
   | "media"
   | "other";
 
+export type ContentRating = "ALL_AGES" | "13_PLUS" | "18_PLUS" | "UNKNOWN";
+
+export type ContentTag =
+  | "nudity"
+  | "sexual_content"
+  | "explicit_sexual_content"
+  | "violence"
+  | "graphic_violence"
+  | "profanity"
+  | "hate_speech"
+  | "harassment"
+  | "gambling"
+  | "drug_use"
+  | "alcohol"
+  | "tobacco"
+  | "weapons"
+  | "self_harm"
+  | "dangerous_activity"
+  | "terrorism"
+  | "financial_risk"
+  | "scam_or_fraud";
+
 export interface WebsiteUpdateInput {
   status?: WebsiteStatus;
   website_url?: string;
@@ -998,6 +1028,8 @@ export interface WebsiteUpdateInput {
   software_need?: string | null;
   lead_score?: number | null;
   page_type?: WebsitePageType | null;
+  content_rating?: ContentRating | null;
+  content_tags?: ContentTag[];
   site_topic?: string[];
   language?: string | null;
 }
@@ -1410,6 +1442,8 @@ export type WebsiteRegistryColumnId =
   | "service_price"
   | "keywords"
   | "website_type"
+  | "content_rating"
+  | "content_tags"
   | "site_topic"
   | "hypestat_monthly_visits"
   | "hypestat_referring_domains"
@@ -2914,7 +2948,11 @@ export function getWebsiteRegistryPage(
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value !== undefined && value !== "") {
-      searchParams.set(key, String(value));
+      if (Array.isArray(value)) {
+        value.forEach((item) => searchParams.append(key, String(item)));
+      } else {
+        searchParams.set(key, String(value));
+      }
     }
   }
   searchParams.set("include_counts", "false");

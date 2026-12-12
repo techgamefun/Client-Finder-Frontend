@@ -57,6 +57,8 @@ import {
 } from "@/lib/api";
 import type {
   ExcludedDomainInput,
+  ContentRating,
+  ContentTag,
   PageSpeedScanSummary,
   WebsiteRecord,
   WebsiteGroupAction,
@@ -99,6 +101,32 @@ const pageTypes: WebsitePageType[] = [
   "media",
   "other",
 ];
+const contentRatings: ContentRating[] = [
+  "ALL_AGES",
+  "13_PLUS",
+  "18_PLUS",
+  "UNKNOWN",
+];
+const contentTags: ContentTag[] = [
+  "nudity",
+  "sexual_content",
+  "explicit_sexual_content",
+  "violence",
+  "graphic_violence",
+  "profanity",
+  "hate_speech",
+  "harassment",
+  "gambling",
+  "drug_use",
+  "alcohol",
+  "tobacco",
+  "weapons",
+  "self_harm",
+  "dangerous_activity",
+  "terrorism",
+  "financial_risk",
+  "scam_or_fraud",
+];
 const websiteColumnGroups: {
   label: string;
   columns: { id: WebsiteRegistryColumnId; label: string }[];
@@ -109,6 +137,8 @@ const websiteColumnGroups: {
       { id: "outreach_from", label: "Outreach from" },
       { id: "keywords", label: "Keywords" },
       { id: "website_type", label: "Website type" },
+      { id: "content_rating", label: "Content rating" },
+      { id: "content_tags", label: "Content tags" },
       { id: "site_topic", label: "Site topic" },
       { id: "service", label: "Service" },
       { id: "service_price", label: "Price" },
@@ -158,6 +188,8 @@ const defaultVisibleWebsiteColumns: WebsiteRegistryColumnId[] = [
   "outreach_from",
   "keywords",
   "website_type",
+  "content_rating",
+  "content_tags",
   "site_topic",
   "service",
   "service_price",
@@ -195,6 +227,8 @@ const websiteSortOptions: { key: WebsiteRegistrySortKey; label: string }[] = [
   { key: "emails", label: "Emails" },
   { key: "keywords", label: "Keywords" },
   { key: "website_type", label: "Website type" },
+  { key: "content_rating", label: "Content rating" },
+  { key: "content_tags", label: "Content tags" },
   { key: "site_topic", label: "Site topic" },
   { key: "service", label: "Service" },
   { key: "service_price", label: "Price" },
@@ -289,6 +323,8 @@ const pageSpeedCategories: {
 
 type WebsiteFilterDraft = {
   pageType: string;
+  contentRating: ContentRating | "all";
+  contentTag: ContentTag | "all";
   statusFilter: WebsiteStatus | "all";
   category: string;
   discoverySource: string;
@@ -316,6 +352,8 @@ type WebsiteFilterDraft = {
 
 const defaultWebsiteFilterDraft: WebsiteFilterDraft = {
   pageType: "all",
+  contentRating: "all",
+  contentTag: "all",
   statusFilter: "all",
   category: "all",
   discoverySource: "all",
@@ -1065,6 +1103,10 @@ export function WebsitesPage() {
   const [discoverySource, setDiscoverySource] = useState("all");
   const [tldDomain, setTldDomain] = useState("all");
   const [pageType, setPageType] = useState("all");
+  const [contentRating, setContentRating] = useState<
+    ContentRating | "all"
+  >("all");
+  const [contentTag, setContentTag] = useState<ContentTag | "all">("all");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(true);
   const [statusFilter, setStatusFilter] = useState<WebsiteStatus | "all">(
@@ -1099,6 +1141,9 @@ export function WebsitesPage() {
   const [draftWebsiteFilters, setDraftWebsiteFilters] =
     useState<WebsiteFilterDraft>(() => ({ ...defaultWebsiteFilterDraft }));
   const [topicDrafts, setTopicDrafts] = useState<Record<string, string>>({});
+  const [contentTagDrafts, setContentTagDrafts] = useState<
+    Record<string, string>
+  >({});
   const [languageDrafts, setLanguageDrafts] = useState<Record<string, string>>(
     {},
   );
@@ -1128,6 +1173,8 @@ export function WebsitesPage() {
     websiteGroupFilterId === "" &&
     statusFilter === "all" &&
     pageType === "all" &&
+    contentRating === "all" &&
+    contentTag === "all" &&
     category === "all" &&
     discoverySource === "all" &&
     tldDomain === "all" &&
@@ -1151,6 +1198,9 @@ export function WebsitesPage() {
     group_id: websiteGroupFilterId || undefined,
     status: statusFilter === "all" ? undefined : statusFilter,
     page_type: pageType === "all" ? undefined : pageType,
+    content_rating:
+      contentRating === "all" ? undefined : contentRating,
+    content_tags: contentTag === "all" ? undefined : [contentTag],
     category: category === "all" ? undefined : category,
     discovery_source:
       discoverySource === "all" ? undefined : discoverySource,
@@ -1578,8 +1628,9 @@ export function WebsitesPage() {
     pagespeedBulkMutation.isPending;
   const enrichmentActions = [
     {
-      label: "Classify type & topic",
-      description: "Use saved crawl data to fill missing classifications.",
+      label: "Classify type, topic & content",
+      description:
+        "Use saved crawl data to fill missing type, topic, and content labels.",
       count: enrichmentCountsQuery.data?.classification_missing_count,
       countItem: "website",
       pending: reclassifyAllMutation.isPending,
@@ -1617,6 +1668,7 @@ export function WebsitesPage() {
   const pageWebsites =
     websitesQuery.data?.pages.flatMap((page) => page.items) ?? [];
   const categories = facetsQuery.data?.categories ?? [];
+  const availableContentTags = facetsQuery.data?.content_tags ?? [];
   const discoverySources = facetsQuery.data?.discovery_sources ?? [];
   const tldDomains = facetsQuery.data?.tld_domains ?? [];
   const hypestatCountries = facetsQuery.data?.hypestat_countries ?? [];
@@ -1628,6 +1680,22 @@ export function WebsitesPage() {
       value,
       label: formatSiteType(value),
     })),
+  ];
+  const contentRatingOptions = [
+    { value: "all", label: "Any rating" },
+    ...contentRatings.map((value) => ({
+      value,
+      label: formatContentRating(value),
+    })),
+  ];
+  const contentTagOptions = [
+    { value: "all", label: "Any tag" },
+    ...contentTags
+      .filter((value) => availableContentTags.includes(value))
+      .map((value) => ({
+        value,
+        label: formatContentTag(value),
+      })),
   ];
   const websiteStatusOptions = [
     { value: "all", label: "Any status" },
@@ -1712,7 +1780,15 @@ export function WebsitesPage() {
     [minimumServicePrice, maximumServicePrice].filter(Boolean).length;
   const activeFilterCount =
     activeAdvancedFilterCount +
-    [pageType, statusFilter, category, discoverySource, tldDomain].filter(
+    [
+      pageType,
+      contentRating,
+      contentTag,
+      statusFilter,
+      category,
+      discoverySource,
+      tldDomain,
+    ].filter(
       (value) => value !== "all",
     ).length +
     (search.trim() ? 1 : 0);
@@ -1742,6 +1818,8 @@ export function WebsitesPage() {
     ].filter(Boolean).length +
     [
       draftWebsiteFilters.pageType,
+      draftWebsiteFilters.contentRating,
+      draftWebsiteFilters.contentTag,
       draftWebsiteFilters.statusFilter,
       draftWebsiteFilters.category,
       draftWebsiteFilters.discoverySource,
@@ -1940,6 +2018,8 @@ export function WebsitesPage() {
   function openWebsiteFilters() {
     setDraftWebsiteFilters({
       pageType,
+      contentRating,
+      contentTag,
       statusFilter,
       category,
       discoverySource,
@@ -2004,6 +2084,8 @@ export function WebsitesPage() {
       return;
     }
     setPageType(draftWebsiteFilters.pageType);
+    setContentRating(draftWebsiteFilters.contentRating);
+    setContentTag(draftWebsiteFilters.contentTag);
     setStatusFilter(draftWebsiteFilters.statusFilter);
     setCategory(draftWebsiteFilters.category);
     setDiscoverySource(draftWebsiteFilters.discoverySource);
@@ -2518,6 +2600,39 @@ export function WebsitesPage() {
                       }
                       options={topicOptions}
                       value={draftWebsiteFilters.category}
+                    />
+                  </label>
+                  <label className="website-filter-field">
+                    <span className="website-filter-field-label">
+                      Content rating
+                    </span>
+                    <WebsiteFilterSelect
+                      label="Content rating"
+                      onChange={(value) =>
+                        updateDraftWebsiteFilter(
+                          "contentRating",
+                          contentRatings.find((rating) => rating === value) ??
+                            "all",
+                        )
+                      }
+                      options={contentRatingOptions}
+                      value={draftWebsiteFilters.contentRating}
+                    />
+                  </label>
+                  <label className="website-filter-field">
+                    <span className="website-filter-field-label">
+                      Content tag
+                    </span>
+                    <WebsiteFilterSelect
+                      label="Content tag"
+                      onChange={(value) =>
+                        updateDraftWebsiteFilter(
+                          "contentTag",
+                          contentTags.find((tag) => tag === value) ?? "all",
+                        )
+                      }
+                      options={contentTagOptions}
+                      value={draftWebsiteFilters.contentTag}
                     />
                   </label>
                   <label className="website-filter-field">
@@ -3536,6 +3651,20 @@ export function WebsitesPage() {
                       sortKey="website_type"
                     />
                     <SortableHeader
+                      column="content_rating"
+                      label="Content rating"
+                      onSort={toggleSort}
+                      sort={sort}
+                      sortKey="content_rating"
+                    />
+                    <SortableHeader
+                      column="content_tags"
+                      label="Content tags"
+                      onSort={toggleSort}
+                      sort={sort}
+                      sortKey="content_tags"
+                    />
+                    <SortableHeader
                       column="site_topic"
                       label="Site topic"
                       onSort={toggleSort}
@@ -3966,6 +4095,97 @@ export function WebsitesPage() {
                         </div>
                       </td>
                       <td
+                        data-column="content_rating"
+                        data-has-value={website.content_rating !== null}
+                        data-label="Content rating"
+                      >
+                        {website.content_rating === "18_PLUS" && (
+                          <span
+                            aria-label="18 plus content rating"
+                            className="website-content-rating-badge"
+                          >
+                            18+
+                          </span>
+                        )}
+                        <select
+                          aria-label={`Content rating for ${website.domain}`}
+                          className="website-review-select"
+                          disabled={updateMutation.isPending}
+                          onChange={(event) =>
+                            updateWebsiteField(website.id, {
+                              content_rating:
+                                contentRatings.find(
+                                  (rating) => rating === event.target.value,
+                                ) ?? null,
+                            })
+                          }
+                          value={website.content_rating ?? ""}
+                        >
+                          <option value="">Unrated</option>
+                          {contentRatings.map((rating) => (
+                            <option key={rating} value={rating}>
+                              {formatContentRating(rating)}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td
+                        data-column="content_tags"
+                        data-has-value={website.content_tags.length > 0}
+                        data-label="Content tags"
+                      >
+                        <input
+                          aria-label={`Content tags for ${website.domain}`}
+                          className="website-review-input"
+                          disabled={updateMutation.isPending}
+                          onBlur={() => {
+                            const values = (
+                              contentTagDrafts[website.id] ??
+                              website.content_tags.join(", ")
+                            )
+                              .split(",")
+                              .map((value) => value.trim().toLowerCase())
+                              .filter(Boolean);
+                            const invalidTags = values.filter(
+                              (value) => !contentTags.includes(value as ContentTag),
+                            );
+                            if (invalidTags.length > 0) {
+                              showToast({
+                                type: "error",
+                                title: "Unknown content tag",
+                                message: `Choose from the supported tags: ${contentTags.join(", ")}.`,
+                              });
+                              setContentTagDrafts((drafts) => ({
+                                ...drafts,
+                                [website.id]: website.content_tags.join(", "),
+                              }));
+                              return;
+                            }
+                            const tags = values as ContentTag[];
+                            const uniqueTags = [...new Set(tags)];
+                            if (
+                              uniqueTags.join(", ") !==
+                              website.content_tags.join(", ")
+                            ) {
+                              updateWebsiteField(website.id, {
+                                content_tags: uniqueTags,
+                              });
+                            }
+                          }}
+                          onChange={(event) =>
+                            setContentTagDrafts((drafts) => ({
+                              ...drafts,
+                              [website.id]: event.target.value,
+                            }))
+                          }
+                          placeholder="nudity, gambling"
+                          value={
+                            contentTagDrafts[website.id] ??
+                            website.content_tags.join(", ")
+                          }
+                        />
+                      </td>
+                      <td
                         data-column="site_topic"
                         data-has-value={website.site_topic.length > 0}
                         data-label="Site topic"
@@ -4341,6 +4561,17 @@ function formatDiscoverySource(value: string): string {
 function formatWebsiteStatus(status: WebsiteStatus): string {
   if (status === "needs_review") return "Needs review";
   return status.charAt(0).toLocaleUpperCase() + status.slice(1);
+}
+
+function formatContentRating(rating: ContentRating): string {
+  if (rating === "ALL_AGES") return "All ages";
+  if (rating === "13_PLUS") return "13+";
+  if (rating === "18_PLUS") return "18+";
+  return "Unknown";
+}
+
+function formatContentTag(tag: ContentTag): string {
+  return tag.replaceAll("_", " ");
 }
 
 function WebsiteStatusMenu({

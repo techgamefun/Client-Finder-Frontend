@@ -51,6 +51,8 @@ const websiteSkeletonColumns = [
   { label: "Website" },
   { id: "keywords", label: "Keywords" },
   { id: "website_type", label: "Website type" },
+  { id: "content_rating", label: "Content rating" },
+  { id: "content_tags", label: "Content tags" },
   { id: "site_topic", label: "Site topic" },
   { id: "hypestat_monthly_visits", label: "Monthly visits" },
   { id: "hypestat_referring_domains", label: "Referring domains" },
